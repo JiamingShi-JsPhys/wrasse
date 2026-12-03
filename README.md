@@ -6,7 +6,7 @@ Deterministic rules, no model, no network by default, no API key.
 
 **English** · [简体中文](README_zh.md)
 
-**Version:** 1.0.0 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
+**Version:** 1.0.1 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
 
 ---
 
@@ -37,6 +37,18 @@ pip install wrasse
 ```bash
 wrasse --version
 ```
+
+If that prints `ModuleNotFoundError: No module named 'wrasse'`, the `wrasse`
+command is left over from an editable install (`pip install -e`) whose source
+directory has since moved or been deleted. `pip install wrasse` says "already
+satisfied" because it only compares version numbers; uninstall it first:
+
+```bash
+python -m pip uninstall -y wrasse
+python -m pip install wrasse
+```
+
+`wrasse doctor` prints the directory the running copy was loaded from.
 
 There are no dependencies. From a checkout, `python -m pip install -e . --no-deps` or `PYTHONPATH=src python -m wrasse …` runs the same code.
 

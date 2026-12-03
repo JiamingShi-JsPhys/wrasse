@@ -6,7 +6,7 @@
 
 [English](README.md) · **简体中文**
 
-**版本：** 1.0.0 · **许可：** MIT · **Python：** 3.11+ · **依赖：** 无
+**版本：** 1.0.1 · **许可：** MIT · **Python：** 3.11+ · **依赖：** 无
 
 ---
 
@@ -37,6 +37,17 @@ pip install wrasse
 ```bash
 wrasse --version
 ```
+
+如果这里报 `ModuleNotFoundError: No module named 'wrasse'`，说明 `wrasse` 命令是
+一个 editable 安装（`pip install -e`）留下的，而它指向的源码目录已经被移动或删除。
+`pip install wrasse` 会显示 “already satisfied”，因为它只比较版本号；先卸载再装：
+
+```bash
+python -m pip uninstall -y wrasse
+python -m pip install wrasse
+```
+
+`wrasse doctor` 会打印当前运行的那份代码是从哪个目录加载的。
 
 没有任何依赖。从源码用：`python -m pip install -e . --no-deps`，或者直接 `PYTHONPATH=src python -m wrasse …`，跑的是同一份代码。
 

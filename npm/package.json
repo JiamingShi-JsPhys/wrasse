@@ -1,9 +1,12 @@
 {
   "name": "wrasse-audit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Launcher for the wrasse Python CLI: deterministic security audit for AI-written code",
   "bin": {
     "wrasse-audit": "bin/wrasse.js"
+  },
+  "scripts": {
+    "test": "node --test test/launcher.test.js"
   },
   "files": [
     "bin/wrasse.js",

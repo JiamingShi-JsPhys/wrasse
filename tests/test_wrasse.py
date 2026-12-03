@@ -445,7 +445,10 @@ class CliTests(ProjectCase):
     def test_doctor_runs(self):
         code, out = self.cli("doctor")
         self.assertEqual(code, 0)
-        self.assertIn("wrasse 1.0.0", out)
+        from wrasse import __version__
+        self.assertIn(f"wrasse {__version__}", out)
+        self.assertIn("module:", out)
+        self.assertIn("install:", out)
 
     def test_chinese_output(self):
         code, out = self.cli("audit", str(self.root), "--offline", "--no-state", "--lang", "zh", "--no-color")

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.1
+
+Fixes for the install path, not the rules.
+
+- **A stale `wrasse` command no longer hides the real problem.** An editable
+  install (`pip install -e`) records a source directory instead of copying the
+  code; when that directory moves or is deleted, the `wrasse` script stays on
+  PATH and fails with `ModuleNotFoundError`, while `pip install wrasse` still
+  reports "already satisfied" because it only compares version numbers. The npm
+  launcher now recognises that traceback and prints the uninstall and reinstall
+  commands instead of forwarding it.
+- **`wrasse doctor` reports where the running copy came from** — the module
+  directory, the pip distribution (editable or wheel), and a warning when more
+  than one copy is on disk.
+- The documented install command is now `pip install wrasse`; `--pre` had
+  outlived the beta.
+
 ## 1.0.0
 
 First stable release. The rule set, the report formats, the session and the

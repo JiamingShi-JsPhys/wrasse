@@ -790,9 +790,66 @@ def cmd_config(args) -> int:
     return 0
 
 
+def _file_url_path(url: str) -> Path | None:
+    """Turn a `file:///C:/...` direct_url into a path; None for anything else."""
+    if not url.startswith("file://"):
+        return None
+    from urllib.parse import unquote
+    raw = unquote(url[7:])
+    if len(raw) > 2 and raw[0] == "/" and raw[2] == ":":   # /C:/... -> C:/...
+        raw = raw[1:]
+    return Path(raw)
+
+
+def _install_lines() -> list[str]:
+    """Where the running copy came from — the thing pip's version check hides.
+
+    `pip install -e` records a source directory and leaves the console script
+    behind when that directory moves; `pip install wrasse` then says "already
+    satisfied". Reporting both the module path and the distribution makes a
+    shadowed or stale copy visible.
+    """
+    from importlib import metadata
+    module = Path(__file__).resolve().parent
+    lines = [f"module: {module}"]
+    try:
+        dists = list(metadata.distributions(name="wrasse"))
+    except Exception:
+        dists = []
+    if not dists:
+        lines.append("install: not a pip distribution (PYTHONPATH?)")
+        return lines
+    dist = dists[0]
+    kind, root = "pip", None
+    try:
+        raw = dist.read_text("direct_url.json")
+        data = json.loads(raw) if raw else {}
+        if (data.get("dir_info") or {}).get("editable"):
+            kind, root = "editable", _file_url_path(data.get("url", ""))
+    except Exception:
+        pass
+    if kind == "editable" and root is not None:
+        state = "" if root.exists() else "  — SOURCE MISSING, reinstall"
+        lines.append(f"install: editable {dist.version} -> {root}{state}")
+    else:
+        try:
+            where = str(dist.locate_file(""))
+        except Exception:
+            where = ""
+        lines.append(f"install: pip {dist.version}" + (f" ({where})" if where else ""))
+    if len(dists) > 1:
+        lines.append(f"install: {len(dists)} copies on disk — pip may launch a stale one")
+    if dist.version != __version__:
+        lines.append(f"warning: distribution says {dist.version}, module is {__version__}"
+                     " — a stale copy may be shadowing")
+    return lines
+
+
 def cmd_doctor(args) -> int:
     print(f"wrasse {__version__}")
     print(f"python {sys.version.split()[0]}")
+    for line in _install_lines():
+        print(line)
     print(f"rules {len(RULES)} · registry check: {'offline' if args.offline else 'online'}")
     print(f"editor: {os.environ.get('VISUAL') or os.environ.get('EDITOR') or ('code' if shutil.which('code') else 'none')}")
     java_state = "on (javalang)" if java_mod.AVAILABLE else "off — pip install wrasse[java]"
