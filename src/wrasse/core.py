@@ -23,6 +23,18 @@ from pathlib import Path
 FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 _CACHEABLE_ROOTS = (ast.Module,) + FUNCTION_TYPES
 
+JS_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte")
+SCHEMA_VERSION = "1.0"
+
+
+def ruleset_digest() -> str:
+    """A stable digest of the code that decides findings."""
+    digest = hashlib.sha256()
+    for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
 _AST_WALKS: "weakref.WeakKeyDictionary[ast.AST, list[ast.AST]]" = weakref.WeakKeyDictionary()
 _AST_FILTERED: "weakref.WeakKeyDictionary[ast.AST, dict[str, list[ast.AST]]]" = (
     weakref.WeakKeyDictionary())
@@ -772,6 +784,46 @@ class ProjectIndex:
 
     def line(self, relpath: str, line: int) -> str:
         return line_at(self.texts.get(relpath, ""), line)
+
+
+def tree_digest(index: ProjectIndex) -> str:
+    """A snapshot of what was read, independent of file order or timestamps."""
+    digest = hashlib.sha256()
+    for path in sorted(index.files):
+        text = index.texts.get(path)
+        digest.update(path.encode("utf-8"))
+        digest.update(b"\0")
+        if text is None:
+            digest.update(b"unread")
+        else:
+            digest.update(hashlib.sha256(text.encode("utf-8")).digest())
+    for path in sorted(index.skipped):
+        digest.update(b"skipped\0" + path.encode("utf-8") + b"\0")
+    return digest.hexdigest()
+
+
+def coverage(index: ProjectIndex, mode: str = "standard") -> dict:
+    """What the scan actually analysed, by language and depth."""
+    levels: dict[str, dict] = {}
+    totals = {"deep": 0, "partial": 0, "line": 0, "unsupported": 0}
+    for path in index.files:
+        suffix = Path(path).suffix.lower()
+        if suffix == ".py":
+            language = "python"
+            level = "deep" if mode != "quick" and path in index.trees else "line"
+        elif suffix == ".java":
+            language, level = "java", "partial"
+        elif suffix in JS_SUFFIXES:
+            language, level = "javascript", "line"
+        else:
+            language = suffix.lstrip(".") or "none"
+            level = "unsupported"
+        entry = levels.setdefault(language, {"level": level, "count": 0})
+        entry["count"] += 1
+        if entry["level"] != level:
+            entry["level"] = "partial"        # mixed support: be conservative
+        totals[level] += 1
+    return {"files": dict(sorted(levels.items())), "totals": totals}
 
 
 def build_index(root: Path, include_tests: bool = False, parse: bool = True) -> ProjectIndex:

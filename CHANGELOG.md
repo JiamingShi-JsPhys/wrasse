@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.1.1
+
+Contract, policy and interoperability. No detection changes.
+
+- **Finding Schema v1.** `schemas/finding-v1.json` documents the JSON contract;
+  `schema_version`, `ruleset_digest`, `target.tree_digest` and `scan.coverage`
+  are now part of every report.
+- **Digests bind a result to what produced it.** `ruleset_digest` covers the
+  package code; `tree_digest` covers the files read and skipped, independent of
+  file order. Both appear in JSON and SARIF.
+- **Coverage is explicit.** Each language is reported as `deep`, `partial`,
+  `line` or `unsupported` instead of being silently absent.
+- **Policy Engine.** `--profile developer|ci|untrusted-submission` and
+  `--policy` produce `policy.decision` (`pass`, `review_required`, `block`).
+  A repository policy can only tighten the profile. `--require-digest` and
+  `--git-commit` bind the decision to a snapshot.
+- **External scanner import.** `--external-report` reads Gitleaks, OSV, Semgrep
+  SARIF and similar JSON; imported findings keep `source.scanner` and
+  `verification: not_verified_by_wrasse` and never masquerade as native results.
+- **Declarative rule packs.** `wrasse pack validate|install|list` reads a
+  manifest of rule ids and metadata; it cannot execute code.
+- **Rule metadata and export.** Every rule carries language, framework, CWE and
+  confidence; data-flow rules also name sources, sinks and sanitizers.
+  `wrasse rules export --format json` writes the full registry.
+- **Benchmark script.** `scripts/benchmark.py` reports corpus precision, recall,
+  coverage and median scan time, using the same expected pairs as the tests.
+- **Five corpus categories.** `vulnerable`, `secure`, `adversarial`, `framework`
+  and `regression`; the regression set pins the false positives fixed in 1.1.0.
+- **ClamAV adapter.** `--external-report` also recognises ClamAV JSON
+  (`infections`, or a list with `signature`/`virus`).
+- **Pinned external targets.** `benchmarks/external.json` names only
+  MIT-licensed datasets at exact commits; GPL and unlicensed corpora are listed
+  as excluded. Nothing third-party is vendored.
+- Test count: 345.
+
 ## 1.1.0
 
 Stable release: the beta fixes plus the second static-audit pass.

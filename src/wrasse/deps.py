@@ -6,6 +6,7 @@ import datetime
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .core import Finding, ProjectIndex
@@ -40,7 +41,8 @@ def _distance(a: str, b: str) -> int:
 
 def _npm(name: str) -> dict | None:
     try:
-        with urllib.request.urlopen(f"https://registry.npmjs.org/{name}", timeout=TIMEOUT) as resp:
+        package = urllib.parse.quote(name, safe="")
+        with urllib.request.urlopen(f"https://registry.npmjs.org/{package}", timeout=TIMEOUT) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return None if exc.code == 404 else {"__error__": str(exc)}
@@ -51,7 +53,8 @@ def _npm(name: str) -> dict | None:
 def _pypi(name: str) -> dict | None:
     """Return release metadata, or None when the package is not on PyPI."""
     try:
-        with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/json", timeout=TIMEOUT) as resp:
+        package = urllib.parse.quote(name, safe="")
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/json", timeout=TIMEOUT) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return None if exc.code == 404 else {"__error__": str(exc)}

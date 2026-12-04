@@ -16,7 +16,7 @@
 | 项 | 事实 |
 |---|---|
 | 规则 | 62 条，severity 只有 critical / high / medium |
-| 测试 | 321 个（Python），另有 6 个 npm 启动器测试 |
+| 测试 | 345 个（Python），另有 6 个 npm 启动器测试 |
 | 语料 | 53 组埋点（62 条 finding）、16 个安全样本 |
 | 凭据脱敏 | 已覆盖 `scheme://user:pw@`、`?password=`、Oracle、JDBC、provider key、长随机串；在 Finding 创建时统一处理 |
 | 文件边界 | symlink 目录/文件一律不跟随；超大文件、超预算记入 `skipped` 并让退出码为 4；`safe_read` 再 resolve |

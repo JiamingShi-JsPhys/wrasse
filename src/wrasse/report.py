@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .core import (SEVERITY_LABEL, SEVERITY_RANK, Finding, Mainline, ProjectIndex, Severity, Status,
-                   line_at, mask_text)
+from .core import (SCHEMA_VERSION, SEVERITY_LABEL, SEVERITY_RANK, Finding, Mainline, ProjectIndex,
+                   Severity, Status, line_at, mask_text)
 
 CSI = "\033["
 
@@ -263,19 +263,30 @@ def _context(index, f: Finding, span: int = 2):
 
 def render_json(findings: list[Finding], *, files: int, elapsed: float, mode: str,
                 unknown: list[str], skipped: tuple[str, ...] = (), complete: bool = True,
-                suppressed: int = 0, suppressed_blocking: int = 0) -> str:
+                suppressed: int = 0, suppressed_blocking: int = 0,
+                ruleset_digest: str = "", tree_digest: str = "",
+                coverage: dict | None = None, policy: dict | None = None,
+                commit_sha: str | None = None, external: list[dict] | None = None) -> str:
     payload = {
+        "schema_version": SCHEMA_VERSION,
         "tool": "wrasse", "version": __version__, "mode": mode,
+        "ruleset_digest": ruleset_digest,
+        "target": {"tree_digest": tree_digest, "commit_sha": commit_sha},
         # A consumer that only reads JSON still has to know the scan was partial.
-        "scan": {"complete": complete, "skipped": list(skipped)[:64]},
+        "scan": {"complete": complete, "skipped": list(skipped)[:64],
+                 "coverage": coverage or {}},
         "summary": {
             "files": files, "elapsed_ms": round(elapsed * 1000, 1), "findings": len(findings),
             "suppressed": suppressed, "suppressed_blocking": suppressed_blocking,
+            "external": len(external or []),
             "by_severity": {s.value: sum(1 for f in findings if f.severity == s) for s in Severity},
             "unknown": unknown,
         },
         "findings": [f.to_dict() for f in sorted(findings, key=lambda x: x.rank)],
+        "external_findings": external or [],
     }
+    if policy is not None:
+        payload["policy"] = policy
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -309,7 +320,8 @@ def _line_fingerprint(f: Finding) -> str:
 
 
 def render_sarif(findings: list[Finding], *, tool_version: str = __version__,
-                 skipped: tuple[str, ...] = (), complete: bool = True) -> str:
+                 skipped: tuple[str, ...] = (), complete: bool = True,
+                 ruleset_digest: str = "", tree_digest: str = "") -> str:
     rules: dict[str, dict] = {}
     rule_index: dict[str, int] = {}
     for f in findings:
@@ -350,8 +362,10 @@ def render_sarif(findings: list[Finding], *, tool_version: str = __version__,
         }]
     doc = {"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
            "runs": [{"tool": {"driver": {"name": "wrasse", "version": tool_version,
+                                          "properties": {"ruleset_digest": ruleset_digest},
                                           "rules": list(rules.values())}},
                      "invocations": [invocation],
+                     "properties": {"tree_digest": tree_digest},
                      "results": results}]}
     return json.dumps(doc, ensure_ascii=False, indent=2)
 

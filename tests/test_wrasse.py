@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from wrasse import deps, facts, structure  # noqa: E402
 from wrasse.cli import run_audit  # noqa: E402
 from wrasse.core import (Confidence, Finding, Mainline, Severity, Status,  # noqa: E402
-                         build_index, iter_files, mask_text, safe_read)
+                         build_index, coverage, iter_files, mask_text, ruleset_digest, safe_read,
+                         tree_digest)
 from wrasse.report import render_html, render_json, render_sarif, render_text  # noqa: E402
 
 
@@ -4258,6 +4259,249 @@ class TerminalSanitizerTests(ProjectCase):
         self.assertNotIn("\x1b", err.getvalue())
 
 
+class ReportContractTests(ProjectCase):
+    """The JSON report is a stable interface, not an implementation detail."""
+
+    files = {
+        "app.py": 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n',
+        "web.ts": "const x = 1;\n",
+        "Foo.java": "class Foo {}\n",
+        "README.md": "# hi\n",
+    }
+
+    def test_coverage_levels(self):
+        cov = coverage(build_index(self.root), "standard")
+        self.assertEqual(cov["files"]["python"]["level"], "deep")
+        self.assertEqual(cov["files"]["javascript"]["level"], "line")
+        self.assertEqual(cov["files"]["java"]["level"], "partial")
+        self.assertEqual(cov["files"]["md"]["level"], "unsupported")
+        self.assertEqual(cov["totals"]["deep"], 1)
+        quick = coverage(build_index(self.root, parse=False), "quick")
+        self.assertEqual(quick["files"]["python"]["level"], "line")
+
+    def test_tree_digest_is_stable_and_moves_with_content(self):
+        first = tree_digest(build_index(self.root))
+        self.assertEqual(first, tree_digest(build_index(self.root)))
+        self.assertRegex(first, r"^[0-9a-f]{64}$")
+        (self.root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        self.assertNotEqual(first, tree_digest(build_index(self.root)))
+
+    def test_ruleset_digest_is_stable(self):
+        self.assertEqual(ruleset_digest(), ruleset_digest())
+        self.assertRegex(ruleset_digest(), r"^[0-9a-f]{64}$")
+
+    def test_json_carries_the_schema_fields(self):
+        found, index, _ = self.audit()
+        data = json.loads(render_json(
+            found, files=len(index.files), elapsed=0.0, mode="standard", unknown=[],
+            ruleset_digest=ruleset_digest(), tree_digest=tree_digest(index),
+            coverage=coverage(index)))
+        self.assertEqual(data["schema_version"], "1.0")
+        self.assertRegex(data["ruleset_digest"], r"^[0-9a-f]{64}$")
+        self.assertRegex(data["target"]["tree_digest"], r"^[0-9a-f]{64}$")
+        self.assertIn("deep", data["scan"]["coverage"]["totals"])
+
+    def test_the_schema_file_lists_the_contract(self):
+        schema = json.loads((ROOT / "schemas" / "finding-v1.json").read_text(encoding="utf-8"))
+        for key in ("schema_version", "tool", "version", "ruleset_digest",
+                    "target", "scan", "summary", "findings"):
+            self.assertIn(key, schema["required"])
+
+
+class PolicyTests(ProjectCase):
+    files = {
+        "app.py": (
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def x():\n"
+            "    return {'ok': True}\n"
+            "API_KEY = \"AKIAABCDEFGHIJKLMNOP\"\n"
+        ),
+        "notes.txt": "not source\n",
+    }
+
+    def _run(self, *extra):
+        import contextlib
+        import io
+        from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["audit", str(self.root), "--offline", "--no-color", *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_policy_decision_is_in_json(self):
+        code, out, _ = self._run("--profile", "ci", "--format", "json")
+        data = json.loads(out)
+        self.assertEqual(code, 2)
+        self.assertEqual(data["policy"]["profile"], "ci")
+        self.assertEqual(data["policy"]["decision"], "block")
+
+    def test_a_repository_policy_cannot_loosen_the_profile(self):
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        (state / "policy.json").write_text(json.dumps({"threshold": "critical"}),
+                                          encoding="utf-8")
+        code, out, _ = self._run("--profile", "ci", "--format", "json")
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["policy"]["decision"], "block")
+
+    def test_digest_mismatch_blocks(self):
+        code, out, _ = self._run("--profile", "ci", "--require-digest", "0" * 64,
+                                 "--format", "json")
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["policy"]["decision"], "block")
+
+
+class PolicyReviewTests(ProjectCase):
+    files = {
+        "app.py": "import pint\n",
+        "requirements.txt": "requests==2.34.2\n",
+        "notes.txt": "not source\n",
+    }
+
+    def _run(self, *extra):
+        import contextlib
+        import io
+        from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["audit", str(self.root), "--offline", "--no-color", *extra])
+        return code, out.getvalue()
+
+    def test_unsupported_language_reaches_review(self):
+        code, out = self._run("--profile", "untrusted-submission", "--format", "json")
+        data = json.loads(out)
+        self.assertEqual(data["policy"]["decision"], "review_required")
+        self.assertEqual(code, 3)                 # the profile sets strict_review
+
+    def test_developer_profile_does_not_gate_on_unsupported_files(self):
+        code, out = self._run("--profile", "developer", "--format", "json")
+        data = json.loads(out)
+        self.assertEqual(data["policy"]["decision"], "pass")
+        self.assertEqual(code, 0)
+
+
+class PolicyMergeTests(unittest.TestCase):
+    def test_tighten_keeps_the_stricter_threshold(self):
+        from wrasse import policy
+        base = dict(policy.PROFILES["ci"])
+        merged = policy.tighten(base, {"threshold": "critical", "require_complete": False})
+        self.assertEqual(merged["threshold"], "high")
+        self.assertTrue(merged["require_complete"])
+
+    def test_tighten_accepts_a_stricter_threshold(self):
+        from wrasse import policy
+        base = dict(policy.PROFILES["ci"])
+        merged = policy.tighten(base, {"threshold": "medium"})
+        self.assertEqual(merged["threshold"], "medium")
+
+
+class ExternalImportTests(unittest.TestCase):
+    def test_gitleaks_and_sarif_keep_their_source(self):
+        import tempfile
+        from wrasse import external
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            gitleaks = base / "gitleaks.json"
+            gitleaks.write_text(json.dumps([{
+                "RuleID": "aws-access-key", "File": "a.py", "StartLine": 3,
+                "Description": "key", "Fingerprint": "f1"}]), encoding="utf-8")
+            found, error = external.load(gitleaks)
+            self.assertEqual(error, "")
+            self.assertEqual(found[0].scanner, "gitleaks")
+            self.assertEqual(found[0].to_dict()["verification"], "not_verified_by_wrasse")
+
+            sarif = base / "semgrep.sarif"
+            sarif.write_text(json.dumps({"runs": [{
+                "tool": {"driver": {"name": "semgrep", "version": "1.2"}},
+                "results": [{"ruleId": "x", "level": "error", "message": {"text": "m"},
+                             "locations": [{"physicalLocation": {
+                                 "artifactLocation": {"uri": "b.py"},
+                                 "region": {"startLine": 5}}}]}]}]}), encoding="utf-8")
+            found, error = external.load(sarif)
+            self.assertEqual(error, "")
+            self.assertEqual(found[0].scanner, "semgrep")
+            self.assertEqual(found[0].severity, "high")
+
+    def test_clamav_shapes_are_recognised(self):
+        import tempfile
+        from wrasse import external
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            listed = base / "clamav.json"
+            listed.write_text(json.dumps([{"file": "a.bin", "signature": "Eicar-Test"}],
+                                         ), encoding="utf-8")
+            found, error = external.load(listed)
+            self.assertEqual(error, "")
+            self.assertEqual(found[0].scanner, "clamav")
+            self.assertEqual(found[0].rule, "Eicar-Test")
+
+            wrapped = base / "clamav-wrapped.json"
+            wrapped.write_text(json.dumps({"version": "1.4", "infections": [
+                {"path": "b.bin", "virus": "Win.Test"}]}), encoding="utf-8")
+            found, error = external.load(wrapped)
+            self.assertEqual(error, "")
+            self.assertEqual(found[0].scanner_version, "1.4")
+            self.assertEqual(found[0].file, "b.bin")
+
+    def test_duplicate_external_findings_collapse(self):
+        import tempfile
+        from wrasse import external
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "gitleaks.json"
+            item = {"RuleID": "r", "File": "a.py", "StartLine": 1,
+                    "Description": "d", "Fingerprint": "same"}
+            path.write_text(json.dumps([item, item]), encoding="utf-8")
+            found, _ = external.load(path)
+            self.assertEqual(len(found), 1)
+
+
+class PackTests(ProjectCase):
+    files = {"app.py": "x = 1\n"}
+
+    def _cli(self, *argv):
+        import contextlib
+        import io
+        from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return main(list(argv)), out.getvalue(), err.getvalue()
+
+    def test_validate_install_and_list(self):
+        manifest = self.root / "pack.json"
+        manifest.write_text(json.dumps({
+            "name": "acme", "version": "1.0",
+            "rules": [{"id": "code/ssrf", "enabled": True}]}), encoding="utf-8")
+        code, out, _ = self._cli("pack", "validate", str(manifest), "--path", str(self.root))
+        self.assertEqual(code, 0)
+        self.assertIn("valid", out)
+        code, _, _ = self._cli("pack", "install", str(manifest), "--path", str(self.root))
+        self.assertEqual(code, 0)
+        code, out, _ = self._cli("pack", "list", "--path", str(self.root))
+        self.assertEqual(code, 0)
+        self.assertIn("acme", out)
+
+    def test_a_bad_manifest_is_rejected(self):
+        manifest = self.root / "bad.json"
+        manifest.write_text(json.dumps({"name": "x"}), encoding="utf-8")
+        code, _, err = self._cli("pack", "validate", str(manifest), "--path", str(self.root))
+        self.assertEqual(code, 3)
+        self.assertIn("invalid pack", err)
+
+
+class DependencyUrlTests(unittest.TestCase):
+    def test_package_names_are_url_quoted(self):
+        from unittest import mock
+        from wrasse import deps
+        with mock.patch("wrasse.deps.urllib.request.urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = b"{}"
+            deps._npm("@scope/pkg")
+            self.assertIn("%40scope%2Fpkg", request.call_args.args[0])
+            deps._pypi("../../etc")
+            self.assertNotIn("/etc", request.call_args.args[0])
+
+
 class RuleMetadataTests(unittest.TestCase):
     """Severity is impact; confidence is certainty. Every rule needs a CWE."""
 
@@ -4273,6 +4517,22 @@ class RuleMetadataTests(unittest.TestCase):
         self.assertLessEqual(levels, {"high", "medium", "low"})
         self.assertIn("high", levels)
         self.assertIn("medium", levels)
+
+    def test_every_rule_has_language_and_flow_metadata(self):
+        from wrasse.rules import RULES
+        for rule in RULES.values():
+            self.assertTrue(rule.language, rule.id)
+        for rule_id in ("code/sql-string-built", "code/ssrf", "code/command-injection"):
+            rule = RULES[rule_id]
+            self.assertTrue(rule.sources and rule.sinks and rule.sanitizers, rule_id)
+
+    def test_rules_export_json_carries_metadata(self):
+        from wrasse import rulesdoc
+        from wrasse.rules import RULES
+        data = json.loads(rulesdoc.render("json", "en"))
+        self.assertEqual(len(data["rules"]), len(RULES))
+        self.assertTrue(all(item["language"] for item in data["rules"]))
+        self.assertTrue(any(item["sinks"] for item in data["rules"]))
 
     def test_json_carries_confidence_and_cwe(self):
         found, index, _ = run_audit(CORPUS / "vulnerable", offline=True)
@@ -4330,6 +4590,40 @@ class SarifTests(unittest.TestCase):
             self.assertIn("ruleIndex", result)
             self.assertTrue(result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"])
             self.assertIn("wrasseFindingId", result["partialFingerprints"])
+
+
+ADVERSARIAL_EXPECTED = {
+    ("secret/provider-key", "comment_secret.py"),
+    ("secret/provider-key", "docstring_secret.py"),
+    ("agent/hidden-instructions", "AGENTS.md"),
+    ("net/request-without-timeout", "same_name_a.py"),
+}
+FRAMEWORK_EXPECTED = {
+    ("secret/frontend-env", "next_config.js"),
+    ("authz/route-without-auth", "fastapi_no_auth.py"),
+}
+
+
+class CorpusCategoryTests(unittest.TestCase):
+    """Adversarial, framework and regression samples, separate from recall/precision."""
+
+    def test_adversarial_corpus(self):
+        found, _, _ = run_audit(CORPUS / "adversarial", offline=True)
+        pairs = {(f.rule, f.file) for f in found}
+        self.assertTrue(ADVERSARIAL_EXPECTED <= pairs, ADVERSARIAL_EXPECTED - pairs)
+
+    def test_ambiguous_and_local_imports_do_not_create_ssrf(self):
+        found, _, _ = run_audit(CORPUS / "adversarial", offline=True)
+        self.assertEqual([f for f in found if f.rule == "code/ssrf"], [])
+
+    def test_framework_corpus(self):
+        found, _, _ = run_audit(CORPUS / "framework", offline=True)
+        pairs = {(f.rule, f.file) for f in found}
+        self.assertTrue(FRAMEWORK_EXPECTED <= pairs, FRAMEWORK_EXPECTED - pairs)
+
+    def test_regression_corpus_is_clean(self):
+        found, _, _ = run_audit(CORPUS / "regression", offline=True)
+        self.assertEqual(found, [])
 
 
 class DocumentedCountsTests(unittest.TestCase):

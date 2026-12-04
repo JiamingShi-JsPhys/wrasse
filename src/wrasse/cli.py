@@ -16,12 +16,16 @@ from pathlib import Path
 from . import __version__
 from . import cache as cache_mod
 from . import deps as deps_mod
+from . import external as external_mod
 from . import suppress as suppress_mod
 from . import history as history_mod
 from . import java as java_mod
+from . import policy as policy_mod
+from . import packs as packs_mod
 from . import facts, structure, term
 from .core import (SEVERITY_RANK, Confidence, Evidence, Finding, Mainline, ProjectIndex, Severity,
-                   Status, build_index, mask_text, read_text, safe_read)
+                   Status, build_index, coverage, mask_text, read_text, ruleset_digest, safe_read,
+                   tree_digest)
 from .report import (C, _marks, clean, display_command, render_html, render_json, render_sarif,
                      render_text, term_width, visible)
 from .rules import RULES
@@ -452,6 +456,16 @@ def cmd_audit(args) -> int:
     if args.sarif_in:
         findings, suppressed = _suppress_from_sarif(findings, Path(args.sarif_in))
         print(f"wrasse: {suppressed} finding(s) already reported by {args.sarif_in}", file=sys.stderr)
+    external_findings: list = []
+    for report in args.external_report:
+        imported, error = external_mod.load(Path(report))
+        if error:
+            print(f"wrasse: cannot import {error}", file=sys.stderr)
+            return 3
+        external_findings.extend(imported)
+    if external_findings:
+        print(f"wrasse: imported {len(external_findings)} finding(s) from external scanners "
+              f"(not verified by wrasse)", file=sys.stderr)
     elapsed = time.perf_counter() - started
     if args.online and args.mode != "quick" and index.deps:
         print(f"wrasse: checked {len(index.deps)} package name(s) against pypi.org "
@@ -460,6 +474,36 @@ def cmd_audit(args) -> int:
         print(f"wrasse: no source files under {root}", file=sys.stderr)
         return 3
     color = sys.stdout.isatty() and not args.no_color and os.environ.get("NO_COLOR") is None
+    scan_coverage = coverage(index, args.mode)
+    rules_digest = ruleset_digest()
+    tree_value = tree_digest(index)
+    policy_decision = None
+    policy_reasons: list[str] = []
+    policy_config: dict = {}
+    policy_name = None
+    if args.profile or args.policy:
+        policy_name = args.profile or "ci"
+        policy_config = dict(policy_mod.PROFILES[policy_name])
+        if args.policy:
+            try:
+                policy_config = policy_mod.tighten(policy_config, policy_mod.load(Path(args.policy)))
+            except (OSError, ValueError) as exc:
+                print(f"wrasse: cannot read policy {args.policy}: {exc}", file=sys.stderr)
+                return 3
+        policy_config = policy_mod.tighten(policy_config, policy_mod.project_override(root))
+        digest_ok = not args.require_digest or args.require_digest == tree_value
+        policy_decision, policy_reasons = policy_mod.decide(
+            findings + gate_suppressed, complete=not index.truncated,
+            coverage=scan_coverage, policy=policy_config, digest_ok=digest_ok)
+    commit_sha = None
+    if args.git_commit:
+        try:
+            proc = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                  capture_output=True, text=True, timeout=15)
+            if proc.returncode == 0:
+                commit_sha = proc.stdout.strip() or None
+        except (OSError, subprocess.TimeoutExpired):
+            commit_sha = None
     if args.format == "text":
         text = render_text(findings, index, lang=args.lang, context=args.context, color=color,
                            command=display_command("wrasse audit", args.path, term_width()),
@@ -470,10 +514,19 @@ def cmd_audit(args) -> int:
         code = _write(render_json(findings, files=len(index.files), elapsed=elapsed,
                                   mode=args.mode, unknown=unknown, skipped=index.skipped,
                                   complete=not index.truncated, suppressed=suppressed,
-                                  suppressed_blocking=len(gate_suppressed)), args.output)
+                                  suppressed_blocking=len(gate_suppressed),
+                                  ruleset_digest=rules_digest, tree_digest=tree_value,
+                                  coverage=scan_coverage,
+                                  policy=(None if policy_decision is None else
+                                          {"profile": policy_name, "decision": policy_decision,
+                                           "reasons": policy_reasons}),
+                                  commit_sha=commit_sha,
+                                  external=[f.to_dict() for f in external_findings]), args.output)
     elif args.format == "sarif":
         code = _write(render_sarif(findings, skipped=index.skipped,
-                                   complete=not index.truncated), args.output)
+                                   complete=not index.truncated,
+                                   ruleset_digest=rules_digest, tree_digest=tree_value),
+                      args.output)
     else:
         code = _write(render_html(findings, root=root, lang=args.lang, index=index,
                                   skipped=index.skipped, complete=not index.truncated,
@@ -501,6 +554,13 @@ def cmd_audit(args) -> int:
         return 4
     if unknown and args.online:
         return 4
+    if policy_decision is not None:
+        if policy_decision == "block":
+            return 2
+        if policy_decision == "review_required" and (
+                args.strict_review or policy_config.get("strict_review")):
+            return 3
+        return 0
     if blocking:
         return 2
     return 0
@@ -897,6 +957,34 @@ def cmd_cache(args) -> int:
         print(f"written  mode={config.get('mode')} focus={config.get('focus')} "
               f"lang={config.get('lang')} include_tests={config.get('include_tests')}")
     print("note     L1 per file is cached; structural rules are always re-run")
+    return 0
+
+
+def cmd_pack(args) -> int:
+    root = Path(args.path).expanduser()
+    if args.action == "list":
+        manifests = packs_mod.installed(root)
+        if not manifests:
+            print("wrasse: no rule packs installed")
+            return 0
+        for manifest in manifests:
+            print(f"{manifest['name']:<24} {manifest['version']:<10} {len(manifest['rules'])} rule(s)")
+        return 0
+    if not args.file:
+        print(f"wrasse: pack {args.action} needs a manifest file", file=sys.stderr)
+        return 3
+    if args.action == "validate":
+        manifest, error = packs_mod.load_file(Path(args.file))
+        if manifest is None:
+            print(f"wrasse: invalid pack: {error}", file=sys.stderr)
+            return 3
+        print(f"valid: {manifest['name']} {manifest['version']} ({len(manifest['rules'])} rules)")
+        return 0
+    target, error = packs_mod.install(root, Path(args.file))
+    if target is None:
+        print(f"wrasse: cannot install pack: {error}", file=sys.stderr)
+        return 3
+    print(f"installed {target}")
     return 0
 
 
@@ -1305,6 +1393,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not write .wrasse/ state or cache (scanning someone else's checkout)")
     a.add_argument("--no-cache", action="store_true",
                    help="ignore the incremental cache and do not write it")
+    a.add_argument("--profile", choices=("developer", "ci", "untrusted-submission"),
+                   help="policy profile; decides pass / review / block")
+    a.add_argument("--policy", metavar="FILE", help="policy JSON; may only tighten the profile")
+    a.add_argument("--strict-review", action="store_true",
+                   help="exit 3 when the policy decision is review_required")
+    a.add_argument("--require-digest", metavar="SHA256",
+                   help="fail unless target.tree_digest matches")
+    a.add_argument("--git-commit", action="store_true",
+                   help="record git HEAD in target.commit_sha")
+    a.add_argument("--external-report", action="append", default=[], metavar="FILE",
+                   help="import Gitleaks/OSV/Semgrep/ClamAV JSON or SARIF (repeatable)")
     a.set_defaults(func=cmd_audit)
 
     ca = sub.add_parser("cache", help="inspect or clear the incremental scan cache")
@@ -1318,6 +1417,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--reason")
     sp.add_argument("--path", default=".")
     sp.set_defaults(func=cmd_suppress)
+
+    pk = sub.add_parser("pack", help="inspect or install declarative rule packs")
+    pk.add_argument("action", nargs="?", choices=("list", "validate", "install"), default="list")
+    pk.add_argument("file", nargs="?")
+    pk.add_argument("--path", default=".")
+    pk.set_defaults(func=cmd_pack)
 
     pf = sub.add_parser("preflight", help="check agent config before opening a repo")
     pf.add_argument("path", nargs="?", default=".")
@@ -1349,7 +1454,7 @@ def build_parser() -> argparse.ArgumentParser:
     ru.add_argument("action", nargs="?", choices=("list", "show", "export"), default="list")
     ru.add_argument("id", nargs="?")
     ru.add_argument("--lang", choices=("en", "zh"), default=None)
-    ru.add_argument("--format", choices=("md", "html"), default="md")
+    ru.add_argument("--format", choices=("md", "html", "json"), default="md")
     ru.add_argument("--output", "-o")
     ru.set_defaults(func=cmd_rules)
 

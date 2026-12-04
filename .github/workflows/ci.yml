@@ -24,6 +24,29 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Launcher tests
         run: node --test npm/test/launcher.test.js
+      - name: Build and inspect artifacts
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          python -m pip install build twine
+          python -m build --no-isolation
+          python -m twine check dist/*
+      - name: Corpus benchmark
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: python scripts/benchmark.py
+      - name: Clean venv install
+        if: matrix.python == '3.12'
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build --wheel --no-isolation
+          python -m venv .venv-check
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.venv-check/Scripts/python.exe; else PY=.venv-check/bin/python; fi
+          "$PY" -m pip install --no-index --find-links dist wrasse
+          "$PY" -m wrasse --version
+          "$PY" -m wrasse audit tests/corpus/secure --offline --no-color --no-state
+      - name: npm package contents
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: cd npm && npm pack --dry-run --json
       - name: Smoke — the CLI runs and finds the planted issues
         run: wrasse audit examples/playground --offline --no-color --no-state
         continue-on-error: true

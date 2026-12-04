@@ -7,6 +7,11 @@ include CONTRIBUTING.md
 include CHANGELOG.md
 include REVIEW.md
 include ROADMAP_1.1.0.md
+include ROADMAP_1.1.1-1.2.0.md
+include schemas/finding-v1.json
+include scripts/benchmark.py
+include scripts/fetch_benchmarks.py
+graft benchmarks
 include docs/commands.md
 include docs/benchmark.md
 include docs/release-checklist.md

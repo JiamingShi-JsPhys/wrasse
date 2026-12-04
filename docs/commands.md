@@ -141,6 +141,35 @@ WRASSE_TRUSTED_SUPPRESSIONS=/etc/wrasse/suppressions.json wrasse audit . --fail-
 
 该文件的格式与 `ignore.json` 相同，但必须是绝对路径、不能是符号链接、不能位于被扫描项目内。CI 应把它放在 PR 无法修改的位置。`approved_by` / `expires` 只是说明字段，不是身份认证。
 
+### Policy 与机器接口
+
+```bash
+wrasse audit . --profile ci --format json
+wrasse audit . --profile untrusted-submission --require-digest <sha256> --git-commit
+```
+
+`--profile developer | ci | untrusted-submission` 输出 `policy.decision`：`pass`、`review_required`、`block`。`--policy <file>` 只能收紧当前 profile，仓库内 `.wrasse/policy.json` 也一样。`--require-digest` 要求 `target.tree_digest` 匹配；`--git-commit` 把 HEAD 写进 `target.commit_sha`。
+
+`--format json` 包含 `schema_version`、`ruleset_digest`、`target.tree_digest`、`scan.coverage`。Schema 在 `schemas/finding-v1.json`。
+
+### 导入外部扫描结果
+
+```bash
+wrasse audit . --external-report gitleaks.json --external-report semgrep.sarif
+```
+
+支持 Gitleaks JSON、OSV JSON、SARIF。导入结果写入 `external_findings`，保留 `source.scanner` 与 `verification: not_verified_by_wrasse`，不计入 wrasse 原生 finding。
+
+### 规则包
+
+```bash
+wrasse pack validate pack.json
+wrasse pack install pack.json
+wrasse pack list
+```
+
+规则包是声明式 JSON（name、version、rules），只能启用内置规则或补充元数据，不能执行任意代码。
+
 ### 设置：语言、阈值、模式
 
 设置存在项目里的 `.wrasse/config.json`，可以提交进仓库，让团队和 CI 用同一套：

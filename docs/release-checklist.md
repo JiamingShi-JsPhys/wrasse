@@ -55,6 +55,17 @@ python -m venv /tmp/wrasse-venv
 - [ ] A cache with rewritten findings fails its HMAC and is rescanned; a cache signed by another machine is ignored.
 - [ ] A cache over the size limit is ignored rather than parsed into memory.
 
+## Machine contract (1.1.1 onward)
+
+- [ ] JSON validates against `schemas/finding-v1.json`; `schema_version` is present.
+- [ ] `ruleset_digest` is stable across runs; `tree_digest` changes when a file changes and is independent of file order.
+- [ ] `scan.coverage` names every language as deep/partial/line/unsupported.
+- [ ] `--profile developer|ci|untrusted-submission` changes `policy.decision`, not findings.
+- [ ] A repository policy that tries to loosen the profile is rejected.
+- [ ] `--require-digest` mismatch blocks; `--git-commit` writes `target.commit_sha`.
+- [ ] `--external-report` keeps `source.scanner` and `verification: not_verified_by_wrasse`.
+- [ ] `wrasse pack` cannot execute code; a malformed manifest is rejected.
+
 ## CI trust boundary (suppressions)
 
 - [ ] Repository suppressions hide findings but never clear `--fail-on`; the audit still exits 2.

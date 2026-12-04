@@ -6,7 +6,7 @@
 
 [English](README.md) · **简体中文**
 
-**版本：** 1.1.0 · **许可：** MIT · **Python：** 3.11+ · **依赖：** 无
+**版本：** 1.1.1 · **许可：** MIT · **Python：** 3.11+ · **依赖：** 无
 
 ---
 
@@ -20,7 +20,7 @@
 
 每条 finding 带文件、行号、源码原文和原因。红行是现有代码，绿行是替换写法。一条通用修复如果无法证明正确，绿行直接说明，不给出猜测的版本：错补丁一旦被采纳，问题看起来就解决了。
 
-62 条规则，321 个测试，没有一处调用模型。
+62 条规则，345 个测试，没有一处调用模型。
 
 ## 一条 finding 长什么样
 
@@ -140,6 +140,19 @@ wrasse preflight .
 
 `4` 优先于 `2`：扫描不完整时即使也发现了问题，仍按“不完整”返回。
 
+## 机器接口
+
+`--format json` 是版本化契约：`schema_version`、`ruleset_digest`、`target.tree_digest`、`scan.coverage`、`findings`，使用 profile 时还有 `policy`。Schema 见 [schemas/finding-v1.json](schemas/finding-v1.json)。
+
+```bash
+wrasse audit . --profile ci --format json
+wrasse audit . --profile untrusted-submission --require-digest <sha256> --git-commit
+wrasse audit . --external-report gitleaks.json --external-report semgrep.sarif
+wrasse pack validate pack.json
+```
+
+`--profile` 把 findings 与 coverage 变成 `policy.decision`：`pass`、`review_required` 或 `block`。仓库内策略只能收紧，不能放宽。外部导入结果保留 `source.scanner` 和 `verification: not_verified_by_wrasse`，不会被当成 wrasse 已验证的结论。
+
 ## 它对自身的保证
 
 下面每一条都有对应的测试。
@@ -183,7 +196,7 @@ wrasse preflight .
 python -m unittest discover -s tests
 ```
 
-321 个测试，全程离线。`tests/corpus/vulnerable/` 里 53 组埋点（62 条 finding）必须全部找到；`tests/corpus/secure/` 里 16 个"看着有问题其实没问题"的样本必须保持干净。
+345 个测试，全程离线。`tests/corpus/vulnerable/` 里 53 组埋点（62 条 finding）必须全部找到；`tests/corpus/secure/` 里 16 个"看着有问题其实没问题"的样本必须保持干净。
 
 ## 许可
 

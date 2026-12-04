@@ -45,7 +45,7 @@ Findings were identical between cold and warm runs (11/11 and 0/0).
 ## 1.1.0 hot-path pass (ECC benchmark loop)
 
 Metric: median wall time of five interleaved cold scans per project
-(`--offline --no-state --format json`). Hard constraints: the 321-test suite,
+(`--offline --no-state --format json`). Hard constraints: the 345-test suite,
 identical findings on seven real projects, secure corpus at zero, playground at
 13. Baseline and candidate were measured alternately from two source trees to
 cancel machine drift.
@@ -74,6 +74,10 @@ Acceptance run after the change:
 Limits: one Windows machine, OS file cache warm, Python 3.12 only. No memory or
 p95 measurement. Python 3.11/3.13 are covered by the CI matrix, not by this run;
 the local 3.14 install is broken and could not be used.
+
+External MIT-licensed targets and the datasets deliberately excluded on licence
+grounds are listed in [benchmarks/README.md](../benchmarks/README.md). Nothing
+third-party is vendored.
 
 ## Precision
 

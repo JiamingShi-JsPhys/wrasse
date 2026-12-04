@@ -6,7 +6,7 @@ Deterministic rules, no model, no network by default, no API key.
 
 **English** · [简体中文](README_zh.md)
 
-**Version:** 1.1.0 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
+**Version:** 1.1.1 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
 
 ---
 
@@ -20,7 +20,7 @@ It answers two questions.
 
 Every finding carries the file, the line, the source text and the reason. The red line is what you have; the green line is what to put there. Where a correct generic replacement cannot be proven, the green line says so and does not invent one: a wrong patch makes the problem look fixed.
 
-62 rules. 321 tests. Nothing calls a model.
+62 rules. 345 tests. Nothing calls a model.
 
 ## What a finding looks like
 
@@ -141,6 +141,19 @@ Every command and flag: [docs/commands.md](docs/commands.md). Inside the session
 
 `4` wins over `2`: an incomplete scan is reported as incomplete even when it also found something.
 
+## Machine interface
+
+`--format json` is versioned: `schema_version`, `ruleset_digest`, `target.tree_digest`, `scan.coverage`, `findings`, and `policy` when a profile is used. Schema: [schemas/finding-v1.json](schemas/finding-v1.json).
+
+```bash
+wrasse audit . --profile ci --format json
+wrasse audit . --profile untrusted-submission --require-digest <sha256> --git-commit
+wrasse audit . --external-report gitleaks.json --external-report semgrep.sarif
+wrasse pack validate pack.json
+```
+
+`--profile` turns findings and coverage into `policy.decision`: `pass`, `review_required` or `block`. A repository policy can tighten the profile, never loosen it. Imported external results keep `source.scanner` and `verification: not_verified_by_wrasse`.
+
 ## What it guarantees
 
 Every item below has a test.
@@ -195,7 +208,7 @@ Every item below has a test.
 python -m unittest discover -s tests
 ```
 
-321 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
+345 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
 
 ## License
 

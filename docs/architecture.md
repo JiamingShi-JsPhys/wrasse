@@ -17,6 +17,10 @@
 | 抑制 | 已实现 | 仓库内配置只影响报告；门禁只认 `WRASSE_TRUSTED_SUPPRESSIONS` 指向的项目外受保护文件 |
 | 报告写入 | 已实现 | 原子写入；拒绝符号链接和目录目标 |
 | SARIF | 已实现 | 稳定 id、`ruleIndex`、`primaryLocationLineHash`、verified `fixes` |
+| Finding Schema | 已实现 | `schemas/finding-v1.json`；JSON 带 ruleset/tree digest |
+| Policy / Coverage | 已实现 | `developer / ci / untrusted-submission`；仓库策略只能收紧 |
+| 外部结果导入 | 已实现 | Gitleaks / OSV / SARIF；来源与验证状态单独标注 |
+| 规则包 | 已实现 | 声明式 JSON；不执行代码 |
 | Java | 部分实现 | 5 条规则，无深度 AST |
 | MCP Server / IDE 集成 | 计划 | 不在 1.1.0 范围 |
 | 自动改写源码 | 不做 | 只给候选行，不应用补丁 |

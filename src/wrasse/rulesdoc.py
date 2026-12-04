@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import html as _html
+import json
 
+from . import __version__
 from .core import SEVERITY_LABEL
 from .facts import DEFAULT_FIX, _fmt
 from .rules import RULES
@@ -37,6 +39,8 @@ def _rule_row(rule, lang: str) -> dict:
         "raw_status": rule.status.value,
         "confidence": rule.confidence.value,
         "cwe": ", ".join(rule.cwe) or "—",
+        "language": ", ".join(rule.language) or "—",
+        "framework": ", ".join(rule.framework) or "—",
         "mainline_label": ("隐私" if rule.mainline.value == "privacy" else "AI 的坑") if lang == "zh"
                           else rule.mainline.value,
         "title": meta["title"],
@@ -151,5 +155,28 @@ def render_html(lang: str) -> str:
 </main></html>"""
 
 
+def render_json(lang: str) -> str:
+    rows = []
+    for rule in sorted(RULES.values(), key=lambda item: item.id):
+        meta = rule.t(lang)
+        rows.append({
+            "id": rule.id, "title": meta["title"],
+            "severity": rule.severity.value, "status": rule.status.value,
+            "confidence": rule.confidence.value, "mainline": rule.mainline.value,
+            "cwe": list(rule.cwe),
+            "language": list(rule.language), "framework": list(rule.framework),
+            "sources": list(rule.sources), "sinks": list(rule.sinks),
+            "sanitizers": list(rule.sanitizers),
+            "why": meta["why"], "minus": _readable(meta["minus"]),
+            "plus": _readable(meta["plus"]), "prompt": _readable(meta["prompt"]),
+        })
+    return json.dumps({"tool": "wrasse", "version": __version__, "rules": rows},
+                      ensure_ascii=False, indent=2)
+
+
 def render(fmt: str, lang: str) -> str:
-    return render_html(lang) if fmt == "html" else render_md(lang)
+    if fmt == "html":
+        return render_html(lang)
+    if fmt == "json":
+        return render_json(lang)
+    return render_md(lang)

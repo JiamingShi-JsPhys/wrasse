@@ -1,0 +1,39 @@
+{
+  "note": "Pinned external targets. Nothing here is vendored; run scripts/fetch_benchmarks.py to clone at these commits. Licenses verified 2026-12.",
+  "datasets": [
+    {
+      "name": "cwe-bench-java",
+      "url": "https://github.com/iris-sast/cwe-bench-java",
+      "license": "MIT",
+      "commit": "afe0ebd0adc237abb46255f9cd479b1d71819136",
+      "use": "Java vulnerability cases; wrasse analyses Java only partially, so use for coverage diagnostics, not recall claims."
+    },
+    {
+      "name": "primevul",
+      "url": "https://github.com/DLVulDet/PrimeVul",
+      "license": "MIT",
+      "commit": "6f54687c84947b1d17486495440b37030d147289",
+      "use": "Python/JavaScript workers are not applicable: the dataset is C/C++. Kept as a reference for future language work."
+    },
+    {
+      "name": "pygoat",
+      "url": "https://github.com/adeyosemanputra/pygoat",
+      "license": "MIT",
+      "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
+      "use": "Deliberately vulnerable Python app. Use as a smoke/coverage target; it is not labelled per finding."
+    },
+    {
+      "name": "juice-shop",
+      "url": "https://github.com/juice-shop/juice-shop",
+      "license": "MIT",
+      "commit": "bbcf269708853b5b0456566e66f812e9104117cc",
+      "use": "JavaScript app. wrasse has line-level JS support, so use for smoke/coverage and false-positive review, not recall."
+    }
+  ],
+  "excluded": [
+    {"name": "OWASP Benchmark", "license": "GPL-2.0", "reason": "copyleft; do not vendor"},
+    {"name": "Vul4J", "license": "GPL-3.0", "reason": "copyleft; do not vendor"},
+    {"name": "SecBench.js", "license": "none declared", "reason": "no license"},
+    {"name": "Juliet / SARD", "license": "NIST terms", "reason": "not MIT"}
+  ]
+}

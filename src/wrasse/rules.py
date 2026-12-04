@@ -25,6 +25,11 @@ class Rule:
     prompt: dict
     confidence: Confidence = Confidence.HIGH
     cwe: tuple[str, ...] = ()
+    language: tuple[str, ...] = ()
+    framework: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+    sinks: tuple[str, ...] = ()
+    sanitizers: tuple[str, ...] = ()
 
     def t(self, lang: str) -> dict:
         return {
@@ -113,8 +118,46 @@ CONFIDENCE_OVERRIDES = {
 }
 
 
+# Which surface each rule actually analyses. Line rules run on both Python and
+# JavaScript; structural authorization is FastAPI-shaped today.
+def _languages(rule_id: str) -> tuple[str, ...]:
+    if rule_id.startswith("spring/"):
+        return ("java",)
+    if rule_id.startswith("agent/"):
+        return ("agent",)
+    if rule_id.startswith("deps/"):
+        return ("python", "javascript")
+    return ("python", "javascript")
+
+
+def _frameworks(rule_id: str) -> tuple[str, ...]:
+    if rule_id.startswith("spring/"):
+        return ("spring",)
+    if rule_id.startswith("authz/"):
+        return ("fastapi",)
+    return ()
+
+
+# Source / sink / sanitizer vocabulary, for the data-flow rules that have one.
+FLOW_META: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "code/sql-string-built": (("request",), ("cursor.execute", "db.execute"), ("parameterized query",)),
+    "code/command-injection": (("request",), ("subprocess", "os.system"), ("argv list", "shlex.quote")),
+    "code/ssrf": (("request",), ("requests", "httpx"), ("host allowlist", "urlparse")),
+    "code/xss-output": (("request",), ("HTMLResponse", "innerHTML", "|safe"),
+                        ("html.escape", "bleach.clean")),
+    "code/ssti": (("request",), ("render_template_string", "Template"), ("fixed template",)),
+    "code/nosql-injection": (("request",), ("find", "find_one"), ("typed filter",)),
+    "code/open-redirect": (("request",), ("redirect",), ("allowlisted destination",)),
+    "code/unsafe-deserialization": (("request",), ("pickle.loads", "yaml.load"), ("SafeLoader", "json.loads")),
+    "code/dynamic-eval": (("request",), ("eval", "exec"), ("no eval",)),
+    "upload/path-from-filename": (("request",), ("open", "write_text"), ("resolve", "is_relative_to")),
+    "log/injection": (("request",), ("logger",), ("newline strip",)),
+}
+
+
 def _r(id, mainline, severity, status, title_en, title_zh, why_en, why_zh, minus, plus, prompt_en, prompt_zh) -> Rule:
     inherited = Confidence.HIGH if status is Status.CONFIRMED else Confidence.MEDIUM
+    sources, sinks, sanitizers = FLOW_META.get(id, ((), (), ()))
     return Rule(
         id=id, mainline=mainline, severity=severity, status=status,
         title={"en": title_en, "zh": title_zh},
@@ -123,6 +166,8 @@ def _r(id, mainline, severity, status, title_en, title_zh, why_en, why_zh, minus
         prompt={"en": prompt_en, "zh": prompt_zh},
         confidence=CONFIDENCE_OVERRIDES.get(id, inherited),
         cwe=CWE_BY_ID.get(id, ()),
+        language=_languages(id), framework=_frameworks(id),
+        sources=sources, sinks=sinks, sanitizers=sanitizers,
     )
 
 

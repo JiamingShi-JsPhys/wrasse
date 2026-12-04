@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/JiamingShi-JsPhys/wrasse/schemas/finding-v1.json",
+  "title": "wrasse finding report",
+  "type": "object",
+  "required": ["schema_version", "tool", "version", "mode", "ruleset_digest", "target", "scan", "summary", "findings"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "tool": { "const": "wrasse" },
+    "version": { "type": "string" },
+    "mode": { "enum": ["quick", "standard"] },
+    "ruleset_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "target": {
+      "type": "object",
+      "required": ["tree_digest"],
+      "properties": {
+        "tree_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "commit_sha": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "scan": {
+      "type": "object",
+      "required": ["complete", "skipped", "coverage"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "skipped": { "type": "array", "items": { "type": "string" } },
+        "coverage": {
+          "type": "object",
+          "required": ["files", "totals"],
+          "properties": {
+            "files": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "required": ["level", "count"],
+                "properties": {
+                  "level": { "enum": ["deep", "partial", "line", "unsupported"] },
+                  "count": { "type": "integer", "minimum": 0 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "totals": {
+              "type": "object",
+              "required": ["deep", "partial", "line", "unsupported"],
+              "additionalProperties": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "required": ["files", "elapsed_ms", "findings", "suppressed", "suppressed_blocking", "by_severity", "unknown"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 0 },
+        "elapsed_ms": { "type": "number", "minimum": 0 },
+        "findings": { "type": "integer", "minimum": 0 },
+        "suppressed": { "type": "integer", "minimum": 0 },
+        "suppressed_blocking": { "type": "integer", "minimum": 0 },
+        "by_severity": { "type": "object" },
+        "unknown": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": true
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "rule", "title", "mainline", "severity", "confidence", "cwe", "status", "file", "line", "column", "why", "fix", "evidence"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^WR-[0-9a-f]{8}$" },
+          "rule": { "type": "string" },
+          "title": { "type": "string" },
+          "mainline": { "enum": ["privacy", "ai"] },
+          "severity": { "enum": ["critical", "high", "medium", "low"] },
+          "confidence": { "enum": ["high", "medium", "low"] },
+          "cwe": { "type": "array", "items": { "type": "string", "pattern": "^CWE-[0-9]+$" } },
+          "status": { "enum": ["confirmed", "needs_review"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "column": { "type": "integer", "minimum": 1 },
+          "why": { "type": "string" },
+          "fix": {
+            "type": "object",
+            "required": ["minus", "plus", "kind"],
+            "properties": {
+              "minus": { "type": "array", "items": { "type": "string" } },
+              "plus": { "type": "array", "items": { "type": "string" } },
+              "kind": { "enum": ["verified", "template", "manual"] }
+            },
+            "additionalProperties": false
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "file", "snippet"],
+              "properties": {
+                "kind": { "type": "string" },
+                "file": { "type": "string" },
+                "line": { "type": ["integer", "null"] },
+                "snippet": { "type": "string" },
+                "note": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}
