@@ -1,9 +1,28 @@
-# wrasse 架构与 CLI 设计 v1.0
+# wrasse 架构与 CLI 设计
 
 > 回答两个问题：AI 写的代码会不会把东西漏出去；AI 留下了哪些坑。
 > 本地运行、离线可用，先支持 Python / FastAPI。
 >
 > **核心承诺：每一条结论都能被程序验证。模型可以提出假设，但不能单独产生一条 finding。**
+
+---
+
+## 实现状态（1.1.0-beta.2）
+
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| L1 行级规则 | 已实现 | 凭据也扫描注释和文档字符串 |
+| L2 结构规则 | 已实现 | 数据流最多两层，符号按 `(path, name)` 解析 |
+| 增量缓存 | 已实现 | 每文件 L1；HMAC 签名，密钥在项目之外 |
+| 抑制 | 已实现 | 理由必填；宽泛抑制需 `approved_by` + 未过期 `expires` 才能放行门禁 |
+| SARIF | 已实现 | 稳定 id、`ruleIndex`、`primaryLocationLineHash`、verified `fixes` |
+| Java | 部分实现 | 5 条规则，无深度 AST |
+| MCP Server / IDE 集成 | 计划 | 不在 1.1.0 范围 |
+| 自动改写源码 | 不做 | 只给候选行，不应用补丁 |
+
+> `approved_by` / `expires` 是策略字段，不是身份验证。部署侧必须用 CODEOWNERS 或分支保护
+> `.wrasse/ignore.json`，否则 PR 作者可以自行填写并通过宽泛抑制放行门禁。wrasse 只负责
+> 执行条目，不负责证明审批人是谁。
 
 ---
 

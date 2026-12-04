@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html as _html
 import json
 import shutil
@@ -24,10 +25,18 @@ _ONE_LINE_EXTRA = {0x2028: " ", 0x2029: " "}
 for _code in list(range(0x200B, 0x2010)) + list(range(0x202A, 0x202F)) + [0x2060, 0xFEFF]:
     _ONE_LINE_EXTRA[_code] = None
 
+# A bidi override or a tag character can make a report show different text
+# from the bytes it claims to quote. Deletion is not enough: the reader has to
+# see that something was there.
+_VISIBLE = {code: f"[U+{code:04X}]"
+            for code in (list(range(0x200B, 0x2010)) + list(range(0x202A, 0x202F))
+                         + list(range(0x2060, 0x2065)) + list(range(0x2066, 0x206A))
+                         + [0xFEFF] + list(range(0xE0000, 0xE0080)))}
+
 
 def clean(text: str) -> str:
     """A repository must not be able to repaint the terminal or forge the report."""
-    return text.translate(_BAD_BYTES)
+    return text.translate(_BAD_BYTES).translate(_VISIBLE)
 
 
 def one_line(text: str) -> str:
@@ -217,7 +226,8 @@ def _entry(c: C, index, f: Finding, number: int, lang: str, labels, L, context: 
         lines.append(f"{gutter}  {str(ln).rjust(3)}  " + c(DIM, clean(text)))
 
     bar, tail, arrow = _marks()
-    lines.append(f"{gutter}{c('38;5;240', bar)} " + c(DIM, L["why"]) + "  " + c("38;5;250", f.why))
+    lines.append(f"{gutter}{c('38;5;240', bar)} " + c(DIM, L["why"]) + "  "
+                 + c("38;5;250", clean(f.why)))
     if f.status == Status.NEEDS_REVIEW:
         note = MISSING.get(f.rule, {}).get(lang) or MISSING.get(f.rule, {}).get("en", "")
         if note:
@@ -245,14 +255,14 @@ def _context(index, f: Finding, span: int = 2):
 
 def render_json(findings: list[Finding], *, files: int, elapsed: float, mode: str,
                 unknown: list[str], skipped: tuple[str, ...] = (), complete: bool = True,
-                suppressed: int = 0) -> str:
+                suppressed: int = 0, suppressed_blocking: int = 0) -> str:
     payload = {
         "tool": "wrasse", "version": __version__, "mode": mode,
         # A consumer that only reads JSON still has to know the scan was partial.
         "scan": {"complete": complete, "skipped": list(skipped)[:64]},
         "summary": {
             "files": files, "elapsed_ms": round(elapsed * 1000, 1), "findings": len(findings),
-            "suppressed": suppressed,
+            "suppressed": suppressed, "suppressed_blocking": suppressed_blocking,
             "by_severity": {s.value: sum(1 for f in findings if f.severity == s) for s in Severity},
             "unknown": unknown,
         },
@@ -284,6 +294,12 @@ def _sarif_fix(f: Finding) -> dict | None:
     }
 
 
+def _line_fingerprint(f: Finding) -> str:
+    """Stable across line moves: the finding's own line, not its line number."""
+    text = f.minus[0].strip() if f.minus else f"{f.rule}:{f.file}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
 def render_sarif(findings: list[Finding], *, tool_version: str = __version__,
                  skipped: tuple[str, ...] = (), complete: bool = True) -> str:
     rules: dict[str, dict] = {}
@@ -307,7 +323,8 @@ def render_sarif(findings: list[Finding], *, tool_version: str = __version__,
             "message": {"text": f"{f.title}. {f.why}"},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.file},
                                                 "region": {"startLine": f.line, "startColumn": f.column}}}],
-            "partialFingerprints": {"wrasseFindingId": f.id},
+            "partialFingerprints": {"wrasseFindingId": f.id,
+                                    "primaryLocationLineHash": _line_fingerprint(f)},
             "properties": {"status": f.status.value, "mainline": f.mainline.value,
                            "confidence": f.confidence.value, "cwe": list(f.cwe),
                            "fix_kind": f.fix_kind},
@@ -347,7 +364,7 @@ def render_html(findings: list[Finding], *, root: Path | None = None, lang: str 
         # The report is a file people share. An absolute `vscode://` href would
         # write the author's home directory into every row — the very leak this
         # tool reports. Resolve it in the browser, from the report's own path.
-        rel = f.file.replace(chr(92), "/")
+        rel = clean(f.file).replace(chr(92), "/")
         link = (f'data-file="{_html.escape(rel)}" data-line="{f.line}" '
                 f'data-col="{f.column}"')
         before, after = _context(index, f, context)
@@ -377,7 +394,7 @@ def render_html(findings: list[Finding], *, root: Path | None = None, lang: str 
       <span class="rule">{_html.escape(f.rule)}</span>
       <a class="pos" href="#" {link}>{f.line}:{f.column}</a></div>
     <pre>{chr(10).join(code)}</pre>
-    <div class="note"><span class="bar">│</span> <span class="dim">why</span>  <span class="why">{_html.escape(f.why)}</span></div>
+    <div class="note"><span class="bar">│</span> <span class="dim">why</span>  <span class="why">{_html.escape(clean(f.why))}</span></div>
     {note}
     <div class="note"><span class="bar">└</span> <span class="dim">→</span>    wrasse explain {n}</div>
   </section>""")

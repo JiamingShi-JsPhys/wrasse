@@ -26,6 +26,8 @@ PROVIDERS = [
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}\b")),
 ]
 PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ED25519 )?PRIVATE KEY-----")
+PROVIDER_HINT = re.compile(
+    r"AKIA|gh[pousr]_|[sr]k_(?:live|test)_|sk-|AIza|xox[baprs]-|npm_|eyJ")
 FRONTEND = re.compile(
     r"\b(?:NEXT_PUBLIC|VITE|REACT_APP)_[A-Z0-9_]*(?:SECRET|PRIVATE|TOKEN|API_?KEY|PASSWORD)[A-Z0-9_]*"
     r"\s*[:=]\s*(['\"`])(?P<val>[^'\"`]{8,})\1"
@@ -156,11 +158,16 @@ def scan(index: ProjectIndex, lang: str = "en", paths: set[str] | None = None) -
         machine_hits = 0
         for i, raw in enumerate(lines, 1):
             line = raw.rstrip()
-            if not line or line.lstrip().startswith(("#", "//", "*")):
+            if not line:
                 continue
+            # A credential in a comment or a docstring is still a credential:
+            # deleting the code does not delete the key.
             out.extend(_providers(index, path, i, line, lang))
             if PRIVATE_KEY.search(line):
                 out.append(_emit("secret/private-key-block", index, path, i, lang=lang, minus=[line]))
+            out.extend(_entropy(index, path, i, line, lang))
+            if line.lstrip().startswith(("#", "//", "*")):
+                continue
             # Hosts and machine paths live in docs and config as often as in code.
             lower = line.lower()
             for host in EPHEMERAL:
@@ -185,8 +192,7 @@ def scan(index: ProjectIndex, lang: str = "en", paths: set[str] | None = None) -
                 # real key formats are worth reporting outside source files.
                 continue
             if i in string_lines:
-                continue                      # inside a prompt or a docstring
-            out.extend(_entropy(index, path, i, line, lang))
+                continue                      # inside a prompt or a docstring: code rules only
             if FRONTEND.search(line):
                 prop = re.match(r"\s*[A-Za-z_$][\w$]*\s*:", line)
                 fix = ("// server-side only — never expose this secret to the browser"
@@ -277,6 +283,8 @@ def _env_fix(name: str, path: str) -> str:
 
 
 def _providers(index, path, ln, line, lang) -> list[Finding]:
+    if not PROVIDER_HINT.search(line):
+        return []                           # one cheap test before nine patterns
     out = []
     browser = path.endswith((".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte"))
     for _name, pattern in PROVIDERS:
@@ -471,6 +479,8 @@ _REGEX_LIT = re.compile(r"(?:(?<=[=(,:!&|])[ ]*|^[ ]*)/[^/]+/[a-z]*")
 
 def _code_only(line: str) -> str:
     """Drop string and regex literals: a rule that *describes* innerHTML is not a sink."""
+    if '"' not in line and "'" not in line and "`" not in line and "/" not in line:
+        return line                         # nothing to strip, and the common case
     return _REGEX_LIT.sub(" ", _STRINGS.sub(" ", line))
 
 

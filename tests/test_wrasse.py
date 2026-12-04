@@ -3678,6 +3678,44 @@ class IncrementalCacheTests(ProjectCase):
         self.warm()
         self.assertFalse(self.cache(mode="quick").load())
 
+    def test_a_forged_cache_cannot_hide_a_finding(self):
+        cold, _, _ = run_audit(self.root, offline=True)
+        self.warm()
+        path = self.root / ".wrasse" / "cache.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for entry in data["files"].values():
+            entry["findings"] = []                 # keep the correct content hash
+        path.write_text(json.dumps(data), encoding="utf-8")
+        warm, _, _ = self.warm()
+        self.assertEqual([f.to_dict() for f in cold], [f.to_dict() for f in warm])
+
+    def test_a_signed_but_malformed_entry_falls_back(self):
+        from wrasse import cache as cache_mod
+        cold, _, _ = run_audit(self.root, offline=True)
+        self.warm()
+        path = self.root / ".wrasse" / "cache.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        entry = next(iter(data["files"].values()))
+        entry["findings"][0]["fix"] = "not-a-dict"
+        data.pop("mac", None)
+        data["mac"] = cache_mod._mac(data)         # valid signature, invalid shape
+        path.write_text(json.dumps(data), encoding="utf-8")
+        warm, _, _ = self.warm()
+        self.assertEqual([f.to_dict() for f in cold], [f.to_dict() for f in warm])
+
+    def test_an_oversized_cache_is_ignored(self):
+        cold, _, _ = run_audit(self.root, offline=True)
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        (state / "cache.json").write_text('{"x": "' + "a" * (9 * 1024 * 1024) + '"}',
+                                          encoding="utf-8")
+        warm, _, _ = self.warm()
+        self.assertEqual([f.to_dict() for f in cold], [f.to_dict() for f in warm])
+
+    def test_the_cache_key_is_outside_the_project(self):
+        from wrasse import cache as cache_mod
+        self.assertFalse(cache_mod._key_path().resolve().is_relative_to(self.root.resolve()))
+
 
 class FileBoundaryTests(ProjectCase):
     """A link out of the project is a hole in the result, not a file to read."""
@@ -3732,9 +3770,36 @@ class SuppressionTests(ProjectCase):
         entries = suppress.load(self.root)
         self.assertEqual(len(entries), 2)
         found, _, _ = run_audit(self.root, offline=True)
-        kept, count = suppress.apply(found, entries)
-        self.assertEqual(count, len(found))
+        kept, pairs = suppress.apply(found, entries)
+        self.assertEqual(len(pairs), len(found))
         self.assertEqual(kept, [])
+
+    def test_a_broad_suppression_does_not_open_the_gate_by_itself(self):
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [{
+            "rule": "secret/provider-key", "file": "app.py", "reason": "fixture",
+        }]}), encoding="utf-8")
+        import contextlib
+        import io
+        from wrasse.cli import main
+
+        def code_for(*extra):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                return main(["audit", str(self.root), "--offline", "--no-color", *extra])
+
+        self.assertEqual(code_for(), 2)          # hidden from the report, still blocks
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [{
+            "rule": "secret/provider-key", "file": "app.py", "reason": "fixture",
+            "approved_by": "security-owner", "expires": "2999-01-01",
+        }]}), encoding="utf-8")
+        self.assertEqual(code_for(), 0)
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [{
+            "rule": "secret/provider-key", "file": "app.py", "reason": "fixture",
+            "approved_by": "security-owner", "expires": "2000-01-01",
+        }]}), encoding="utf-8")
+        self.assertEqual(code_for(), 2)
 
     def test_cli_add_list_remove(self):
         import contextlib
@@ -3846,6 +3911,126 @@ class JsManifestHintTests(ProjectCase):
         self.assertIn("web/package.json", missing[0].plus[0])
 
 
+class InterprocSymbolTests(ProjectCase):
+    """Two modules may define the same name; the import decides which one runs."""
+
+    files = {
+        "routes.py": (
+            "from fastapi import APIRouter\n"
+            "from a import get\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def handler(request):\n"
+            "    url = request.query_params['url']\n"
+            "    return await get(url)\n"
+        ),
+        "a.py": "import httpx\n\ndef get(value):\n    return httpx.get(value)\n",
+        "b.py": "def get(value):\n    return value\n",
+    }
+
+    def test_the_import_names_the_callee(self):
+        found, _, _ = self.audit()
+        ssrf = [f for f in found if f.rule == "code/ssrf"]
+        self.assertEqual(len(ssrf), 1)
+        self.assertIn("get", ssrf[0].evidence[0].snippet)
+
+    def test_file_order_does_not_change_the_result(self):
+        index = build_index(self.root)
+        first = structure._interproc(index, "en")
+        index.trees = dict(reversed(list(index.trees.items())))
+        second = structure._interproc(index, "en")
+        self.assertEqual([(f.rule, f.file, f.line) for f in first],
+                         [(f.rule, f.file, f.line) for f in second])
+
+
+class InterprocAmbiguityTests(ProjectCase):
+    files = {
+        "routes.py": (
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def handler(request):\n"
+            "    url = request.query_params['url']\n"
+            "    return await get(url)\n"
+        ),
+        "a.py": "import httpx\n\ndef get(value):\n    return httpx.get(value)\n",
+        "b.py": "def get(value):\n    return value\n",
+    }
+
+    def test_an_ambiguous_name_gets_no_edge(self):
+        found, _, _ = self.audit()
+        self.assertEqual([f for f in found if f.rule == "code/ssrf"], [])
+
+
+class WalkErrorTests(unittest.TestCase):
+    """An unreadable directory is a hole in the result, not a pass."""
+
+    def test_an_unreadable_directory_marks_the_scan_incomplete(self):
+        from unittest import mock
+        from wrasse import core
+        budget, skipped = [0, False], []
+
+        def fake_walk(root, followlinks=False, onerror=None):
+            onerror(OSError(13, "Permission denied", str(Path(root) / "restricted")))
+            return iter(())
+
+        with mock.patch("wrasse.core.os.walk", fake_walk):
+            files = core.iter_files(Path("C:/fake"), budget=budget, skipped=skipped)
+        self.assertEqual(files, [])
+        self.assertTrue(budget[1])
+        self.assertIn("restricted", str(skipped[0]))
+
+
+class CommentSecretTests(ProjectCase):
+    """Removing the code does not remove a key that was left in a comment."""
+
+    files = {
+        "app.py": '# GITHUB_TOKEN = "ghp_' + "A" * 36 + '"\n',
+        "web.js": '// AWS_KEY = "AKIAABCDEFGHIJKLMNOP"\n',
+        "mod.py": 'def f():\n    """\n    ghp_' + "B" * 36 + '\n    """\n',
+    }
+
+    def test_comments_and_docstrings_are_scanned(self):
+        found, index, _ = self.audit()
+        files = {f.file for f in found if f.rule == "secret/provider-key"}
+        self.assertEqual(files, {"app.py", "web.js", "mod.py"})
+        blob = (render_text(found, index, color=False, context=0, files=3)
+                + render_json(found, files=3, elapsed=0.0, mode="standard", unknown=[]))
+        for raw in ("A" * 36, "B" * 36, "AKIAABCDEFGHIJKLMNOP"):
+            self.assertNotIn(raw, blob)
+
+
+class ExitCodePriorityTests(ProjectCase):
+    files = {"app.py": 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n', "broken.py": "def f(:\n"}
+
+    def test_an_incomplete_scan_exits_4_even_with_findings(self):
+        import contextlib
+        import io
+        from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["audit", str(self.root), "--offline", "--no-color", "--no-state"])
+        self.assertEqual(code, 4)
+
+
+class UnicodeReportTests(unittest.TestCase):
+    def _finding(self) -> Finding:
+        return Finding(
+            rule="secret/provider-key", title="key", mainline=Mainline.PRIVACY,
+            severity=Severity.CRITICAL, status=Status.CONFIRMED, file="a.py", line=1,
+            column=1, why="a bidi override follows \u202e", minus=["x = \"\u202e\""],
+            plus=["x = os.environ['KEY']"], evidence=[], confidence=Confidence.HIGH,
+            cwe=("CWE-798",)).finalize()
+
+    def test_bidi_characters_are_visible_in_terminal_and_html(self):
+        finding = self._finding()
+        terminal = render_text([finding], None, color=False, context=0, files=1)
+        page = render_html([finding])
+        for blob in (terminal, page):
+            self.assertIn("[U+202E]", blob)
+            self.assertNotIn("\u202e", blob)
+
+
 class RuleMetadataTests(unittest.TestCase):
     """Severity is impact; confidence is certainty. Every rule needs a CWE."""
 
@@ -3883,8 +4068,17 @@ class SarifTests(unittest.TestCase):
         found = self._finding("verified")
         result = json.loads(render_sarif([found]))["runs"][0]["results"][0]
         self.assertEqual(result["partialFingerprints"]["wrasseFindingId"], found.id)
+        self.assertRegex(result["partialFingerprints"]["primaryLocationLineHash"], r"^[0-9a-f]{16}$")
         self.assertEqual(result["properties"]["cwe"], ["CWE-89"])
         self.assertEqual(result["properties"]["confidence"], "high")
+
+    def test_the_line_hash_does_not_depend_on_the_line_number(self):
+        first, second = self._finding("verified"), self._finding("verified")
+        second.line = 99
+        one = json.loads(render_sarif([first]))["runs"][0]["results"][0]
+        two = json.loads(render_sarif([second]))["runs"][0]["results"][0]
+        self.assertEqual(one["partialFingerprints"]["primaryLocationLineHash"],
+                         two["partialFingerprints"]["primaryLocationLineHash"])
 
     def test_only_verified_fixes_become_replacements(self):
         verified, template = self._finding("verified"), self._finding("template")

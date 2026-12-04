@@ -6,7 +6,7 @@
 python -m unittest discover -s tests -v
 ```
 
-No third-party test runner. 294 tests, about a second.
+No third-party test runner. 307 tests, about a second.
 
 ## Adding a rule
 

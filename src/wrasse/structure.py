@@ -120,9 +120,10 @@ def _taint_of(func) -> tuple[set[str], set[str]]:
     tainted |= set(REQUEST_NAMES)
     derived: set[str] = set()
     roots = set(REQUEST_NAMES)
+    nodes = walk_nodes(func)               # one cache lookup per call, not one per pass
     for _ in range(3):                     # two aliases deep is enough for real code
         added = False
-        for node in walk_nodes(func):
+        for node in nodes:
             value = getattr(node, "value", None)
             if value is None or not isinstance(node, (ast.Assign, ast.AnnAssign)):
                 continue
@@ -137,7 +138,7 @@ def _taint_of(func) -> tuple[set[str], set[str]]:
                 if target.id not in roots:
                     roots.add(target.id)
                     added = True
-        for node in walk_nodes(func):
+        for node in nodes:
             # `cmd += request.args["d"]`, `if (n := request.args["x"])`
             if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
                 if _rooted(node.value, roots) or (_names(node.value) & roots):
@@ -365,9 +366,11 @@ def _text_vars(func, derived: set[str]) -> set[str]:
 
 INTERPROC_DEPTH = 2        # function boundaries between the request read and the sink
 
+Symbol = tuple[str, str]   # (module path, function name)
 
-def _argument_for(call: ast.Call, callee: str, param: str,
-                  params_of: dict[str, list[str]]) -> ast.AST | None:
+
+def _argument_for(call: ast.Call, callee: Symbol, param: str,
+                  params_of: dict[Symbol, list[str]]) -> ast.AST | None:
     positional = params_of.get(callee, [])
     if param in positional:
         position = positional.index(param)
@@ -377,7 +380,7 @@ def _argument_for(call: ast.Call, callee: str, param: str,
     return keyword.value if keyword is not None else None
 
 
-def _callee_param(callee: str, mode: str, where, params_of: dict[str, list[str]]) -> str | None:
+def _callee_param(callee: Symbol, mode: str, where, params_of: dict[Symbol, list[str]]) -> str | None:
     if mode == "kw":
         return str(where)
     positional = params_of.get(callee, [])
@@ -385,67 +388,129 @@ def _callee_param(callee: str, mode: str, where, params_of: dict[str, list[str]]
     return positional[position] if position < len(positional) else None
 
 
+def _module_hint(module: str) -> str:
+    return module.lstrip(".").replace(".", "/")
+
+
+def _module_matches(path: str, hint: str) -> bool:
+    if not hint:
+        return False
+    target = hint + ".py"
+    return path == target or path.endswith("/" + target)
+
+
+def _imports_in(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
+    """Attribute aliases and from-imports, both mapped to a module name."""
+    attrs: dict[str, str] = {}
+    names: dict[str, str] = {}
+    for node in walk_nodes(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                attrs[alias.asname or alias.name.split(".")[0]] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name != "*":
+                    names[alias.asname or alias.name] = node.module
+    return attrs, names
+
+
 def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
     """A bounded call chain: request data -> helper -> ... -> sink.
 
-    Two boundaries. A longer chain is not followed: every extra hop multiplies
-    the false-positive surface, and a path a reviewer cannot read is worse than
-    one marked `needs_review`. Depth is per path, not per file, so a helper that
-    fans out does not multiply the limit.
+    Symbols are `(path, name)`. Two modules may define `get()` with different
+    meanings; a call is resolved through the import that names it, then to the
+    same module, then only if the name is unique project-wide. Anything still
+    ambiguous gets no edge: a wrong edge is worse than a missing one.
     """
-    params_of: dict[str, list[str]] = {}      # positional only: kwonly cannot be passed by position
-    accepts_of: dict[str, list[str]] = {}     # positional + keyword-only
-    home_of: dict[str, str] = {}
-    sinks_of: dict[str, list[tuple[str, str]]] = {}
-    edges_of: dict[str, list[tuple[str, str, object, str]]] = {}
-    for _path, tree in index.trees.items():
+    params_of: dict[Symbol, list[str]] = {}
+    accepts_of: dict[Symbol, list[str]] = {}
+    sinks_of: dict[Symbol, list[tuple[str, str]]] = {}
+    by_name: dict[str, list[Symbol]] = {}
+    attrs_of: dict[str, dict[str, str]] = {}
+    from_of: dict[str, dict[str, str]] = {}
+
+    for path, tree in index.trees.items():
+        attrs_of[path], from_of[path] = _imports_in(tree)
         for func in funcs_of(tree):
+            symbol = (path, func.name)
             params = [a.arg for a in func.args.args if a.arg not in ("self", "cls")]
             kwonly = [a.arg for a in func.args.kwonlyargs]
-            params_of[func.name] = params
-            accepts_of[func.name] = params + kwonly
-            home_of[func.name] = _path
-            owned = set(params) | set(kwonly)
+            params_of[symbol] = params
+            accepts_of[symbol] = params + kwonly
+            by_name.setdefault(func.name, []).append(symbol)
             for call in calls_of(func):
                 kind = _sink_kind(call)
                 if kind and call.args:
                     touched = _names(call.args[0]) & set(params)
                     if touched:
-                        sinks_of.setdefault(func.name, []).append((kind, sorted(touched)[0]))
-                callee = _call_name(call.func).rsplit(".", 1)[-1]
-                if callee == func.name:
+                        sinks_of.setdefault(symbol, []).append((kind, sorted(touched)[0]))
+
+    def resolve(path: str, call: ast.Call) -> Symbol | None:
+        parts = _call_name(call.func).split(".")
+        short = parts[-1]
+        hint = ""
+        if len(parts) > 1:
+            hint = attrs_of.get(path, {}).get(parts[0], "") or \
+                from_of.get(path, {}).get(parts[0], "")
+        else:
+            hint = from_of.get(path, {}).get(short, "")
+        candidates = by_name.get(short, [])
+        if not candidates:
+            return None
+        if hint:
+            hinted = [item for item in candidates if _module_matches(item[0], _module_hint(hint))]
+            if len(hinted) == 1:
+                return hinted[0]
+            if len(hinted) > 1:
+                return None
+        same = [item for item in candidates if item[0] == path]
+        if len(same) == 1:
+            return same[0]
+        if len(same) > 1:
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+        return None                       # the same name in several modules, no import to tell them apart
+
+    edges_of: dict[Symbol, list[tuple[Symbol, str, object, str]]] = {}
+    for path, tree in index.trees.items():
+        for func in funcs_of(tree):
+            symbol = (path, func.name)
+            owned = set(accepts_of[symbol])
+            for call in calls_of(func):
+                callee = resolve(path, call)
+                if callee is None or callee == symbol:
                     continue
                 for position, argument in enumerate(call.args):
                     touched = _names(argument) & owned
                     if touched:
-                        edges_of.setdefault(func.name, []).append(
+                        edges_of.setdefault(symbol, []).append(
                             (callee, "pos", position, sorted(touched)[0]))
                 for keyword in call.keywords:
                     if keyword.arg:
                         touched = _names(keyword.value) & owned
                         if touched:
-                            edges_of.setdefault(func.name, []).append(
+                            edges_of.setdefault(symbol, []).append(
                                 (callee, "kw", keyword.arg, sorted(touched)[0]))
 
-    cache: dict[tuple[str, str, int], list[tuple[str, list[str]]]] = {}
+    cache: dict[tuple[Symbol, str, int], list[tuple[str, list[Symbol]]]] = {}
 
-    def sinks_from(name: str, param: str, depth: int) -> list[tuple[str, list[str]]]:
-        """(sink kind, chain) for taint entering `name` through `param`."""
-        key = (name, param, depth)
+    def sinks_from(symbol: Symbol, param: str, depth: int) -> list[tuple[str, list[Symbol]]]:
+        key = (symbol, param, depth)
         if key in cache:
             return cache[key]
-        found = [(kind, [name]) for kind, p in sinks_of.get(name, []) if p == param]
+        found = [(kind, [symbol]) for kind, p in sinks_of.get(symbol, []) if p == param]
         if depth > 1:
-            for callee, mode, where, caller_param in edges_of.get(name, []):
+            for callee, mode, where, caller_param in edges_of.get(symbol, []):
                 if caller_param != param:
                     continue
                 callee_param = _callee_param(callee, mode, where, params_of)
                 if callee_param is None or callee_param in ("self", "cls"):
                     continue
                 for kind, chain in sinks_from(callee, callee_param, depth - 1):
-                    if name in chain:              # a cycle adds no information
+                    if symbol in chain:                # a cycle adds no information
                         continue
-                    found.append((kind, [name] + chain))
+                    found.append((kind, [symbol] + chain))
         cache[key] = found
         return found
 
@@ -454,12 +519,12 @@ def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
         for func in funcs_of(tree):
             _tainted, derived = _taint_of(func)
             for call in calls_of(func):
-                callee = _call_name(call.func).rsplit(".", 1)[-1]
-                if callee == func.name:               # a function calling itself proves nothing
+                callee = resolve(path, call)
+                if callee is None or callee == (path, func.name):
                     continue
-                if home_of.get(callee) == path:        # same file: the local pass already saw it
+                if callee[0] == path:                  # same file: the local pass already saw it
                     continue
-                for param in sorted(accepts_of.get(callee, [])):
+                for param in sorted(accepts_of[callee]):
                     argument = _argument_for(call, callee, param, params_of)
                     if argument is None:
                         continue
@@ -472,14 +537,13 @@ def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
                     for kind, chain in sinks_from(callee, param, INTERPROC_DEPTH):
                         line = call.lineno
                         src = line_at(index.texts.get(path, ""), line).rstrip()
-                        via = " -> ".join(chain)
+                        via = " -> ".join(name for _p, name in chain)
                         out.append(_emit(
                             SINK_RULES[kind], index, path, line, lang=lang, minus=[src],
                             plus=[f"# request data reaches the {kind} sink via {via}"],
                             evidence=[Evidence("dataflow", path, line,
                                                f"request -> {via} -> {kind}")]))
     return out
-
 
 PRIVILEGED_FIELD = re.compile(r"^(?:is_admin|is_staff|is_superuser|role|roles|permissions?|scopes?)$", re.I)
 INPUT_SUFFIX = re.compile(r"(?:Update|Create|In|Input|Request|Payload|Body)$")

@@ -133,6 +133,10 @@ wrasse suppress remove WR-1a2b3c4d
 
 条目写进 `.wrasse/ignore.json`。没有 `reason` 的条目会被拒绝；手工编辑 JSON 时，空理由的条目也会被忽略而不是让整份文件失效。被抑制的 finding 从输出中移除，stderr 会报告数量，JSON 的 `summary.suppressed` 也有计数——不会静默消失。
 
+精确到 `id` 或 `line` 的抑制可以直接放行门禁；只有 `rule` + `file` 的宽泛抑制默认不改变退出码，必须在条目里带 `approved_by` 和未过期的 `expires`（如 `"expires": "2027-03-01"`），否则报告里隐藏、`--fail-on` 仍然阻断。
+
+`approved_by` 是策略字段，不是身份验证：wrasse 无法证明填它的人是谁。CI 维护者必须用 CODEOWNERS 或分支保护把 `.wrasse/ignore.json` 设为受保护路径，否则 PR 作者仍可以自己填上这两个字段。
+
 ### 设置：语言、阈值、模式
 
 设置存在项目里的 `.wrasse/config.json`，可以提交进仓库，让团队和 CI 用同一套：

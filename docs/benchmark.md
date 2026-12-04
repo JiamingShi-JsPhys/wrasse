@@ -5,9 +5,11 @@ after the OS file cache had been warmed, on this machine:
 
 - Windows 11, Python 3.12
 - `wrasse audit <path> --offline --no-state --format json`
-- 1.1.0-beta working tree, before and after the precision/performance changes
+- 1.1.0-beta.2 working tree, before and after the precision/performance changes
 
 Project names are withheld; the file counts are enough to reproduce the shape.
+These are single runs, not a public performance claim: use them as a regression
+baseline on this machine.
 
 ## Scan time
 
@@ -39,6 +41,39 @@ L1 pass is reused; structural rules always re-run on the full index.
 | wrasse | quick | 0.77 s | 0.29 s | 2.6× |
 
 Findings were identical between cold and warm runs (11/11 and 0/0).
+
+## 1.1.0-beta.2 hot-path pass (ECC benchmark loop)
+
+Metric: median wall time of five interleaved cold scans per project
+(`--offline --no-state --format json`). Hard constraints: the 307-test suite,
+identical findings on seven real projects, secure corpus at zero, playground at
+13. Baseline and candidate were measured alternately from two source trees to
+cancel machine drift.
+
+| Variant | Hypothesis | Decision |
+|---|---|---|
+| `_code_only` fast path | a line with no quote, backtick or slash needs no substitutions | kept |
+| provider precheck | one hint regex before nine provider patterns | kept |
+| `_taint_of` node list | one cached node list per call instead of one lookup per pass | kept |
+| skip Python tokenizer on JS | no gain outside noise | rejected |
+
+| Project | baseline | candidate | delta |
+|---|---:|---:|---:|
+| Python C | 6.912 s | 6.549 s | +5.2% |
+| Python B | 4.414 s | 4.003 s | +9.3% |
+| JS project | 1.400 s | 1.160 s | +17.2% |
+
+Acceptance run after the change:
+
+- seven projects, standard mode: findings hash identical (5, 11, 0, 0, 1, 0, 4);
+- seven projects, `--mode quick`: identical;
+- `--focus privacy`, `--focus ai`, `--lang zh`: identical on the two projects
+  that produce findings;
+- cold scan without cache, cold scan with cache, warm scan: identical (11/11/11).
+
+Limits: one Windows machine, OS file cache warm, Python 3.12 only. No memory or
+p95 measurement. Python 3.11/3.13 are covered by the CI matrix, not by this run;
+the local 3.14 install is broken and could not be used.
 
 ## Precision
 

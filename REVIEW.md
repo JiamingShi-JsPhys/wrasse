@@ -22,7 +22,7 @@ wrasse audit examples/playground --offline
 python -m unittest discover -s tests
 ```
 
-应当看到 `Ran 294 tests ... OK`，约 5 秒。
+应当看到 `Ran 307 tests ... OK`，约 5 秒。
 
 ## 我们最想要的反馈，按重要性排
 

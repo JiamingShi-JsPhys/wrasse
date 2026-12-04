@@ -14,8 +14,10 @@ mismatch drops the whole cache rather than guessing.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import tempfile
 from pathlib import Path
 
@@ -28,6 +30,53 @@ from .rules import RULES
 CACHE_DIR = ".wrasse"
 CACHE_FILE = "cache.json"
 SCHEMA = 1
+MAX_CACHE_BYTES = 8 * 1024 * 1024
+
+_KEY: bytes | None = None
+
+
+def _key_path() -> Path:
+    """Outside the project: a repository cannot ship the key that signs its cache."""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    return base / "wrasse" / "cache.key"
+
+
+def _key() -> bytes | None:
+    global _KEY
+    if _KEY is not None:
+        return _KEY
+    path = _key_path()
+    try:
+        if path.exists():
+            data = path.read_bytes()
+            if len(data) >= 32:
+                _KEY = data
+                return _KEY
+        key = secrets.token_bytes(32)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(key)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        _KEY = key
+        return key
+    except OSError:
+        return None
+
+
+def _canonical(data: dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _mac(data: dict) -> str | None:
+    key = _key()
+    if key is None:
+        return None
+    return hmac.new(key, _canonical(data), hashlib.sha256).hexdigest()
 
 
 def _ruleset_hash() -> str:
@@ -43,39 +92,64 @@ def _text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _finding_from(data: dict, path: str) -> Finding | None:
+def _str_list(value: object) -> list[str] | None:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return None
+    return list(value)
+
+
+def _finding_from(data: object, path: str) -> Finding | None:
     """Rebuild one cached Finding, or None when anything about it is off."""
     if not isinstance(data, dict):
         return None
     rule_id = data.get("rule")
     if rule_id not in RULES or data.get("file") != path:
         return None
+    fix = data.get("fix")
+    if not isinstance(fix, dict):
+        return None
+    minus = _str_list(fix.get("minus", []))
+    plus = _str_list(fix.get("plus", []))
+    if minus is None or plus is None:
+        return None
+    title, why = data.get("title"), data.get("why")
+    if not isinstance(title, str) or not isinstance(why, str):
+        return None
+    line, column = data.get("line"), data.get("column", 1)
+    if not isinstance(line, int) or isinstance(line, bool) or not isinstance(column, int):
+        return None
+    cwe = _str_list(data.get("cwe", []))
+    if cwe is None:
+        return None
+    fix_kind = fix.get("kind", "template")
+    if fix_kind not in ("verified", "template", "manual"):
+        return None
+    raw_evidence = data.get("evidence", [])
+    if not isinstance(raw_evidence, list) or not all(isinstance(item, dict) for item in raw_evidence):
+        return None
     try:
-        fix = data.get("fix") or {}
         evidence = []
-        for item in data.get("evidence") or []:
-            if not isinstance(item, dict):
-                continue
-            line = item.get("line")
+        for item in raw_evidence:
+            ev_line = item.get("line")
+            if ev_line is not None and (not isinstance(ev_line, int) or isinstance(ev_line, bool)):
+                return None
             evidence.append(Evidence(
                 kind=str(item.get("kind", "")), file=str(item.get("file", path)),
-                line=line if isinstance(line, int) else None,
-                snippet=str(item.get("snippet", "")), note=str(item.get("note", ""))))
+                line=ev_line, snippet=str(item.get("snippet", "")),
+                note=str(item.get("note", ""))))
         return Finding(
-            rule=rule_id, title=str(data.get("title", "")),
+            rule=rule_id, title=title,
             mainline=Mainline(data.get("mainline")),
             severity=Severity(data.get("severity")),
             status=Status(data.get("status")),
-            file=path, line=int(data.get("line", 1)), column=int(data.get("column", 1)),
-            why=str(data.get("why", "")),
-            minus=[str(x) for x in (fix.get("minus") or [])],
-            plus=[str(x) for x in (fix.get("plus") or [])],
+            file=path, line=line, column=column, why=why,
+            minus=minus, plus=plus,
             evidence=evidence, prompt=str(data.get("prompt", "")),
-            fix_kind=str(fix.get("kind", "template")),
+            fix_kind=fix_kind,
             confidence=Confidence(data.get("confidence", "medium")),
-            cwe=tuple(str(x) for x in (data.get("cwe") or [])),
+            cwe=tuple(cwe),
         ).finalize()
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
@@ -100,7 +174,7 @@ class Cache:
         self.entries, self.valid = {}, False
         if self.path.is_symlink():
             return False
-        text = safe_read(self.root, self.path)
+        text = safe_read(self.root, self.path, max_bytes=MAX_CACHE_BYTES)
         if not text:
             return False
         try:
@@ -109,6 +183,9 @@ class Cache:
             return False
         if not isinstance(data, dict):
             return False
+        mac = data.pop("mac", None)
+        if not isinstance(mac, str) or mac != _mac(data):
+            return False                     # forged or signed by another machine
         if (data.get("schema") != SCHEMA or data.get("version") != __version__
                 or data.get("ruleset") != self.ruleset or data.get("config") != self.config):
             return False
@@ -172,6 +249,13 @@ class Cache:
                 for path, text in sorted(texts.items())
             },
         }
+        try:
+            mac = _mac(payload)
+        except (TypeError, ValueError):
+            return False
+        if mac is None:                      # no key: do not write a cache nobody can verify
+            return False
+        payload["mac"] = mac
         try:
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         except (TypeError, ValueError):

@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.1.0-beta.2
+
+Fixes from the static audit of 1.1.0-beta. Release blockers first.
+
+- **A cache can no longer hide a finding.** `.wrasse/cache.json` is signed with
+  an HMAC key kept outside the project. A repository that ships a cache with
+  rewritten findings is rejected and the file is rescanned. Entries are also
+  type-checked field by field, and a cache over 8 MB is ignored.
+- **An unreadable directory is a hole, not a pass.** `os.walk` errors now mark
+  the scan incomplete and name the directory, so the command exits 4.
+- **Credentials in comments and docstrings are scanned.** Provider keys, private
+  key blocks and high-entropy assignments are checked before comment and
+  docstring skipping; code rules still ignore comments.
+- **Cross-module name collisions no longer merge functions.** The call graph
+  keys symbols by `(path, name)` and resolves a call through its import. An
+  ambiguous name — across modules or duplicated in one file — gets no edge, and
+  file order no longer changes the result.
+- **A broad suppression cannot open the CI gate by itself.** A rule+file entry
+  without `approved_by` and an unexpired `expires` is hidden from the report but
+  still fails `--fail-on`; precise id/line entries keep working.
+- **Bidi and zero-width characters are visible.** Terminal and HTML output show
+  them as `[U+XXXX]` instead of deleting or reordering the line.
+- **An incomplete scan exits 4 even when it found something.** The exit code now
+  reports completeness as the stronger signal.
+- SARIF carries `primaryLocationLineHash` alongside the stable finding id, so a
+  moved line keeps its identity.
+- Three behavior-preserving hot-path changes cut cold scans by 5–17% on three
+  real projects: a fast path in `_code_only`, one provider hint check before the
+  nine key patterns, and one cached node list per `_taint_of` call. Quick mode,
+  focus, language and cached scans were re-checked; findings are identical on
+  seven projects. Ledger: [docs/benchmark.md](docs/benchmark.md).
+
 ## 1.1.0-beta
 
 Engineering release. The rule set is unchanged; what changes is what can be

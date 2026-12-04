@@ -278,7 +278,17 @@ def iter_files(root: Path, include_tests: bool = False, budget: list | None = No
                skipped: list | None = None) -> list[Path]:
     """Source files under root. Prunes ignored directories instead of walking them."""
     out: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def on_walk_error(error: OSError) -> None:
+        # os.walk ignores an unreadable directory unless told otherwise. A
+        # directory we could not enter is a hole in the result, not a pass.
+        if budget is not None:
+            budget[1] = True
+        if skipped is not None:
+            name = getattr(error, "filename", None)
+            skipped.append(Path(name) if name else root)
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=on_walk_error):
         kept: list[str] = []
         for name in sorted(dirnames):
             if _skip_dir(name, include_tests):
@@ -328,20 +338,27 @@ def iter_files(root: Path, include_tests: bool = False, budget: list | None = No
     return out
 
 
-def read_text(path: Path, failed: list | None = None) -> str:
+def read_text(path: Path, failed: list | None = None, max_bytes: int | None = None) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        if max_bytes is None:
+            return path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as handle:
+            raw = handle.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            return ""
+        return raw.decode("utf-8", errors="replace")
     except OSError:
         if failed is not None:
             failed.append(path)
         return ""
 
 
-def safe_read(root: Path, path: Path) -> str:
+def safe_read(root: Path, path: Path, max_bytes: int | None = None) -> str:
     """Read a file only when it is a regular file inside the project.
 
     `is_file()` follows symlinks, so a repository could point a config at
-    /etc/passwd and have us print it.
+    /etc/passwd and have us print it. `max_bytes` bounds a file the repository
+    controls, such as a cache it ships.
     """
     try:
         if path.is_symlink():
@@ -349,7 +366,7 @@ def safe_read(root: Path, path: Path) -> str:
         resolved = path.resolve()
         if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
             return ""
-        return read_text(resolved)
+        return read_text(resolved, max_bytes=max_bytes)
     except OSError:
         return ""
 

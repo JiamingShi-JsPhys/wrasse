@@ -6,7 +6,7 @@ Deterministic rules, no model, no network by default, no API key.
 
 **English** · [简体中文](README_zh.md)
 
-**Version:** 1.1.0-beta · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
+**Version:** 1.1.0-beta.2 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
 
 ---
 
@@ -20,7 +20,7 @@ It answers two questions.
 
 Every finding carries the file, the line, the source text and the reason. The red line is what you have; the green line is what to put there. Where a correct generic replacement cannot be proven, the green line says so and does not invent one: a wrong patch makes the problem look fixed.
 
-62 rules. 294 tests. Nothing calls a model.
+62 rules. 307 tests. Nothing calls a model.
 
 ## What a finding looks like
 
@@ -139,6 +139,8 @@ Every command and flag: [docs/commands.md](docs/commands.md). Inside the session
 | `3` | the path is not a project |
 | `4` | **the scan did not finish**, which is not a pass |
 
+`4` wins over `2`: an incomplete scan is reported as incomplete even when it also found something.
+
 ## What it guarantees
 
 Every item below has a test.
@@ -148,8 +150,9 @@ Every item below has a test.
 - A credential is masked before any renderer sees it: terminal, JSON, SARIF, HTML, state file.
 - It reads only regular files inside the project, and writes only `.wrasse/` inside it.
 - Offline by default. `--online` is the only thing that leaves the machine, and it says so when it does.
-- A cached scan returns exactly what a cold scan returns; only per-file L1 results are cached and structural rules always re-run.
-- A suppressed finding keeps a non-empty reason; an entry without one is ignored, and the count is still reported.
+- A cached scan returns exactly what a cold scan returns; only per-file L1 results are cached and structural rules always re-run. The cache is signed with a key kept outside the project, so a repository cannot ship a cache that hides a finding.
+- A suppressed finding keeps a non-empty reason; an entry without one is ignored, and the count is still reported. A broad rule+file suppression needs `approved_by` and an unexpired `expires` before it can clear `--fail-on`.
+- Credentials are scanned in comments and docstrings too; skipping a comment applies to code rules, not to secrets.
 - A SARIF `fixes` replacement is emitted only for a `verified` one-line fix; templates and manual notes never become patches.
 
 ## Limits
@@ -166,7 +169,9 @@ Every item below has a test.
   custom renderer is not. An escaper is judged by the function, not by whether the value
   lands in a text node or an attribute.
 - Data flow follows at most two function boundaries; a third helper in between is not
-  followed, and a chain longer than that is left to review.
+  followed. Calls are resolved through imports and same-module definitions; a name that
+  is still ambiguous — across modules or duplicated in one file — gets no edge rather
+  than a guessed one.
 - SSRF is judged where the URL is built. A request that is allowed and then redirects
   somewhere else is not followed.
 - MCP runtime poisoning is not covered.
@@ -189,7 +194,7 @@ Every item below has a test.
 python -m unittest discover -s tests
 ```
 
-294 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
+307 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
 
 ## License
 

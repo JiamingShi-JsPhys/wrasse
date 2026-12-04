@@ -416,12 +416,18 @@ def cmd_audit(args) -> int:
         save_state(root, full, index, args.mode)
 
     suppressed = 0
+    gate_suppressed: list[Finding] = []
     suppressions = suppress_mod.load(root)
     if suppressions:
-        findings, suppressed = suppress_mod.apply(findings, suppressions)
+        findings, pairs = suppress_mod.apply(findings, suppressions)
+        suppressed = len(pairs)
+        gate_suppressed = [f for f, entry in pairs if not suppress_mod.gate_trusted(entry)]
         if suppressed:
+            extra = (f"; {len(gate_suppressed)} still count toward --fail-on "
+                     "(broad entry without approved_by + unexpired expires)"
+                     if gate_suppressed else "")
             print(f"wrasse: {suppressed} finding(s) suppressed by .wrasse/"
-                  f"{suppress_mod.IGNORE_FILE}", file=sys.stderr)
+                  f"{suppress_mod.IGNORE_FILE}{extra}", file=sys.stderr)
 
     if args.diff:
         ranges = changed_lines(root, args.diff)
@@ -462,7 +468,7 @@ def cmd_audit(args) -> int:
     elif args.format == "json":
         _write(render_json(findings, files=len(index.files), elapsed=elapsed, mode=args.mode,
                            unknown=unknown, skipped=index.skipped, complete=not index.truncated,
-                           suppressed=suppressed),
+                           suppressed=suppressed, suppressed_blocking=len(gate_suppressed)),
                args.output)
     elif args.format == "sarif":
         _write(render_sarif(findings, skipped=index.skipped, complete=not index.truncated),
@@ -476,7 +482,8 @@ def cmd_audit(args) -> int:
 
     threshold = FAIL_RANK.get(args.fail_on, 1)
     blocking = [] if args.fail_on == "none" else [
-        f for f in findings if SEVERITY_RANK[f.severity] <= threshold and f.status is Status.CONFIRMED]
+        f for f in findings + gate_suppressed
+        if SEVERITY_RANK[f.severity] <= threshold and f.status is Status.CONFIRMED]
     if index.truncated:
         # Say it before any return: a truncated scan with findings used to exit 2
         # silently, and the missing warning is the part that matters.
@@ -487,12 +494,14 @@ def cmd_audit(args) -> int:
                   f"— results cover part of the project", file=sys.stderr)
         else:
             print("wrasse: scan budget exceeded — results cover part of the project", file=sys.stderr)
-    if blocking:
-        return 2
+    if index.truncated:
+        # A scan that did not finish exits 4 even when it also found something:
+        # CI has to distinguish "incomplete" from "complete with findings".
+        return 4
     if unknown and args.online:
         return 4
-    if index.truncated:
-        return 4
+    if blocking:
+        return 2
     return 0
 
 
