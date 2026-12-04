@@ -5,7 +5,7 @@ after the OS file cache had been warmed, on this machine:
 
 - Windows 11, Python 3.12
 - `wrasse audit <path> --offline --no-state --format json`
-- 1.1.0 working tree, before and after the precision/performance changes
+- 1.1.0-beta working tree, before and after the precision/performance changes
 
 Project names are withheld; the file counts are enough to reproduce the shape.
 

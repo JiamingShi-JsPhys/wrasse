@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0b0
+## 1.1.0-beta
 
 Engineering release. The rule set is unchanged; what changes is what can be
 proven, what the engine follows, and what a repeated scan costs. Scope and

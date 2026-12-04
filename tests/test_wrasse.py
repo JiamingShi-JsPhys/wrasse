@@ -3946,14 +3946,13 @@ class VersionConsistencyTests(unittest.TestCase):
 
     def test_the_version_has_one_source(self):
         from wrasse import __version__
-        self.assertRegex(__version__, r"^\d+\.\d+\.\d+(?:b\d+)?$")
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?$")
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('dynamic = ["version"]', pyproject)
         self.assertIn('version = { attr = "wrasse.__version__" }', pyproject)
         self.assertNotRegex(pyproject, r'(?m)^version\s*=\s*"')
         npm = json.loads((ROOT / "npm" / "package.json").read_text(encoding="utf-8"))
-        npm_version = npm["version"].replace("-beta.", "b")   # PEP 440 vs semver
-        self.assertEqual(npm_version, __version__)
+        self.assertEqual(npm["version"], __version__)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(f"**Version:** {__version__}", readme)
         zh = (ROOT / "README_zh.md").read_text(encoding="utf-8")

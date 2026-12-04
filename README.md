@@ -6,7 +6,7 @@ Deterministic rules, no model, no network by default, no API key.
 
 **English** · [简体中文](README_zh.md)
 
-**Version:** 1.1.0b0 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
+**Version:** 1.1.0-beta · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
 
 ---
 
