@@ -757,10 +757,11 @@ class CliFeatureTests(ProjectCase):
 
     def test_cross_file_data_flow(self):
         (self.root / "api.py").write_text(
-            "from fastapi import Request\n\n"
+            "from fastapi import Request\n"
+            "from service import execute\n\n"
             "async def query_api(request: Request):\n"
             "    data = await request.json()\n"
-            "    return await service.execute(data[\"sql\"])\n", encoding="utf-8")
+            "    return await execute(data[\"sql\"])\n", encoding="utf-8")
         (self.root / "service.py").write_text(
             "async def execute(sql):\n    return await db.execute(text(sql))\n", encoding="utf-8")
         found, _, _ = run_audit(self.root, offline=True)
@@ -3774,36 +3775,57 @@ class SuppressionTests(ProjectCase):
         self.assertEqual(len(pairs), len(found))
         self.assertEqual(kept, [])
 
-    def test_a_broad_suppression_does_not_open_the_gate_by_itself(self):
-        state = self.root / ".wrasse"
-        state.mkdir(exist_ok=True)
-        (state / "ignore.json").write_text(json.dumps({"suppressions": [{
-            "rule": "secret/provider-key", "file": "app.py", "reason": "fixture",
-        }]}), encoding="utf-8")
+    def _code(self, *extra):
         import contextlib
         import io
         from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return main(["audit", str(self.root), "--offline", "--no-color", *extra])
 
-        def code_for(*extra):
-            out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                return main(["audit", str(self.root), "--offline", "--no-color", *extra])
+    def _trusted_file(self, payload: dict) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "trusted.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
 
-        self.assertEqual(code_for(), 2)          # hidden from the report, still blocks
-        (state / "ignore.json").write_text(json.dumps({"suppressions": [{
-            "rule": "secret/provider-key", "file": "app.py", "reason": "fixture",
-            "approved_by": "security-owner", "expires": "2999-01-01",
-        }]}), encoding="utf-8")
-        self.assertEqual(code_for(), 0)
-        (state / "ignore.json").write_text(json.dumps({"suppressions": [{
-            "rule": "secret/provider-key", "file": "app.py", "reason": "fixture",
-            "approved_by": "security-owner", "expires": "2000-01-01",
-        }]}), encoding="utf-8")
-        self.assertEqual(code_for(), 2)
+    def test_repository_suppressions_never_open_the_gate(self):
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        entry = {"rule": "secret/provider-key", "file": "app.py", "reason": "fixture"}
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [entry]}),
+                                           encoding="utf-8")
+        self.assertEqual(self._code(), 2)        # hidden from the report, still blocks
+        entry.update({"approved_by": "security-owner", "expires": "2999-01-01"})
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [entry]}),
+                                           encoding="utf-8")
+        self.assertEqual(self._code(), 2)        # an approval string is not a trusted file
+
+    def test_a_trusted_file_outside_the_repository_clears_the_gate(self):
+        from unittest import mock
+        from wrasse import suppress
+        entry = {"rule": "secret/provider-key", "file": "app.py", "reason": "reviewed"}
+        trusted = self._trusted_file({"suppressions": [entry]})
+        with mock.patch.dict(os.environ, {suppress.TRUST_ENV: str(trusted)}):
+            self.assertEqual(self._code(), 0)
+
+    def test_a_trusted_path_inside_the_repository_is_ignored(self):
+        from unittest import mock
+        from wrasse import suppress
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        entry = {"rule": "secret/provider-key", "file": "app.py", "reason": "reviewed"}
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [entry]}),
+                                           encoding="utf-8")
+        with mock.patch.dict(os.environ, {suppress.TRUST_ENV: str(state / "ignore.json")}):
+            self.assertEqual(self._code(), 2)   # a PR can edit this file
 
     def test_cli_add_list_remove(self):
         import contextlib
         import io
+        from unittest import mock
+        from wrasse import suppress
         from wrasse.cli import main
 
         def cli(*argv):
@@ -3822,10 +3844,14 @@ class SuppressionTests(ProjectCase):
         self.assertIn("accepted fixture", out)
         code, out = cli("audit", str(self.root), "--offline", "--no-color", "--format", "json")
         self.assertEqual(json.loads(out)["summary"]["suppressed"], 1)
-        code, _ = cli("audit", str(self.root), "--offline", "--no-color")
-        self.assertEqual(code, 0)
+        self.assertEqual(self._code(), 2)        # repository entry: report only
+        trusted = self._trusted_file(json.loads(
+            (self.root / ".wrasse" / "ignore.json").read_text(encoding="utf-8")))
+        with mock.patch.dict(os.environ, {suppress.TRUST_ENV: str(trusted)}):
+            self.assertEqual(self._code(), 0)
         code, _ = cli("suppress", "remove", finding_id, "--path", str(self.root))
         self.assertEqual(code, 0)
+        self.assertEqual(self._code(), 2)
 
 
 class PathSinkPrecisionTests(ProjectCase):
@@ -4031,6 +4057,207 @@ class UnicodeReportTests(unittest.TestCase):
             self.assertNotIn("\u202e", blob)
 
 
+class AstCacheLifecycleTests(unittest.TestCase):
+    """A cached value must not keep its own weak key alive."""
+
+    def test_a_cached_module_can_be_collected(self):
+        import ast
+        import gc
+        import weakref
+        from wrasse.core import walk_nodes
+        tree = ast.parse("x = 1\n")
+        ref = weakref.ref(tree)
+        self.assertTrue(walk_nodes(tree))
+        del tree
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_a_cached_function_can_be_collected(self):
+        import ast
+        import gc
+        import weakref
+        from wrasse.core import walk_nodes
+        tree = ast.parse("def f():\n    return 1\n")
+        func = tree.body[0]
+        ref = weakref.ref(func)
+        self.assertTrue(walk_nodes(func))
+        del func, tree
+        gc.collect()
+        self.assertIsNone(ref())
+
+
+class InterprocScopeTests(ProjectCase):
+    """Imports are resolved in the scope that contains the call."""
+
+    files = {
+        "a.py": "import httpx\n\ndef get(value):\n    return httpx.get(value)\n",
+        "b.py": "def get(value):\n    return value\n",
+        "routes.py": (
+            "import a as service\n"
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def handler(request):\n"
+            "    import b as service\n"
+            "    url = request.query_params['url']\n"
+            "    return service.get(url)\n"
+        ),
+    }
+
+    def test_a_local_import_shadows_the_module_alias(self):
+        found, _, _ = self.audit()
+        self.assertEqual([f for f in found if f.rule == "code/ssrf"], [])
+
+
+class InterprocModuleAliasTests(ProjectCase):
+    files = {
+        "a.py": "import httpx\n\ndef get(value):\n    return httpx.get(value)\n",
+        "routes.py": (
+            "import a as service\n"
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def handler(request):\n"
+            "    url = request.query_params['url']\n"
+            "    return service.get(url)\n"
+        ),
+    }
+
+    def test_a_module_alias_resolves_to_its_module(self):
+        found, _, _ = self.audit()
+        self.assertEqual(len([f for f in found if f.rule == "code/ssrf"]), 1)
+
+
+class InterprocMethodAmbiguityTests(ProjectCase):
+    files = {
+        "svc.py": (
+            "import httpx\n\n"
+            "class A:\n    def get(self, value):\n        return httpx.get(value)\n\n"
+            "class B:\n    def get(self, value):\n        return value\n"
+        ),
+        "routes.py": (
+            "from svc import A\n"
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def handler(request):\n"
+            "    url = request.query_params['url']\n"
+            "    return A().get(url)\n"
+        ),
+    }
+
+    def test_a_method_call_on_an_object_gets_no_edge(self):
+        found, _, _ = self.audit()
+        self.assertEqual([f for f in found if f.rule == "code/ssrf"], [])
+
+
+class ReportWriteTests(ProjectCase):
+    """Writing a report must not follow a repository-supplied symlink."""
+
+    files = {"app.py": 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n'}
+
+    def _audit(self, *extra):
+        import contextlib
+        import io
+        from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return main(["audit", str(self.root), "--offline", "--no-color", *extra]), err.getvalue()
+
+    def test_a_symlinked_html_report_is_refused(self):
+        outside = Path(tempfile.mkdtemp()) / "outside.html"
+        outside.write_text("sentinel", encoding="utf-8")
+        link = self.root / "report.html"
+        try:
+            os.symlink(outside, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks need privileges on this platform")
+        code, err = self._audit("-o", str(link))
+        self.assertEqual(code, 3)
+        self.assertIn("symlink", err)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "sentinel")
+
+    def test_a_symlinked_json_output_is_refused(self):
+        outside = Path(tempfile.mkdtemp()) / "outside.json"
+        outside.write_text("sentinel", encoding="utf-8")
+        link = self.root / "out.json"
+        try:
+            os.symlink(outside, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks need privileges on this platform")
+        code, err = self._audit("--format", "json", "-o", str(link))
+        self.assertEqual(code, 3)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "sentinel")
+
+
+class CacheLocationTests(ProjectCase):
+    files = {"app.py": 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n'}
+
+    def _cache(self):
+        from wrasse.cache import Cache
+        return Cache(self.root, mode="standard", focus="all", include_tests=False, lang="en")
+
+    def test_clear_refuses_a_symlinked_cache_directory(self):
+        outside = Path(tempfile.mkdtemp())
+        (outside / "cache.json").write_text("keep me", encoding="utf-8")
+        state = self.root / ".wrasse"
+        try:
+            os.symlink(outside, state)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks need privileges on this platform")
+        cache = self._cache()
+        self.assertFalse(cache.clear())
+        self.assertTrue((outside / "cache.json").exists())
+        info = cache.stats()
+        self.assertFalse(info["valid"])
+        self.assertIn("unsafe", info["reason"])
+
+    def test_stats_reports_a_bad_signature(self):
+        run_audit(self.root, offline=True, cache=self._cache())
+        path = self.root / ".wrasse" / "cache.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["files"]["app.py"]["findings"] = []
+        path.write_text(json.dumps(data), encoding="utf-8")
+        info = self._cache().stats()
+        self.assertTrue(info["structure"])
+        self.assertFalse(info["signature"])
+        self.assertFalse(info["valid"])
+
+    def test_stats_ignores_an_oversized_cache(self):
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        (state / "cache.json").write_text('{"x": "' + "a" * (9 * 1024 * 1024) + '"}',
+                                          encoding="utf-8")
+        info = self._cache().stats()
+        self.assertEqual(info["reason"], "too large")
+
+
+class TerminalSanitizerTests(ProjectCase):
+    files = {"app.py": "x = 1\n"}
+
+    def test_visible_keeps_the_code_but_shows_it(self):
+        from wrasse.report import visible
+        self.assertIn("[U+001B]", visible("bad\x1b[2J.py"))
+        self.assertNotIn("\x1b", visible("bad\x1b[2J.py"))
+
+    def test_control_characters_in_skipped_names_are_visible(self):
+        from wrasse.core import MAX_BYTES
+        name = "bad\x1b[2J.py"
+        try:
+            (self.root / name).write_text("x" * (MAX_BYTES + 1), encoding="utf-8")
+        except OSError:
+            self.skipTest("this filesystem rejects control characters in names")
+        import contextlib
+        import io
+        from wrasse.cli import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["audit", str(self.root), "--offline", "--no-color", "--no-state"])
+        self.assertEqual(code, 4)
+        self.assertIn("[U+001B]", err.getvalue())
+        self.assertNotIn("\x1b", err.getvalue())
+
+
 class RuleMetadataTests(unittest.TestCase):
     """Severity is impact; confidence is certainty. Every rule needs a CWE."""
 
@@ -4133,6 +4360,8 @@ class DocumentedCountsTests(unittest.TestCase):
         self.assertIn(f"{samples} secure samples", agents)
         contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         self.assertIn(f"{actual} tests", contributing)
+        roadmap = (ROOT / "ROADMAP_1.1.0.md").read_text(encoding="utf-8")
+        self.assertIn(f"{actual} 个（Python）", roadmap)
 
 
 class VersionConsistencyTests(unittest.TestCase):

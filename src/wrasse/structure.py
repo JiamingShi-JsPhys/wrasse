@@ -366,7 +366,7 @@ def _text_vars(func, derived: set[str]) -> set[str]:
 
 INTERPROC_DEPTH = 2        # function boundaries between the request read and the sink
 
-Symbol = tuple[str, str]   # (module path, function name)
+Symbol = tuple[str, str]   # (module path, qualified name: Class.method, outer.inner)
 
 
 def _argument_for(call: ast.Call, callee: Symbol, param: str,
@@ -399,61 +399,91 @@ def _module_matches(path: str, hint: str) -> bool:
     return path == target or path.endswith("/" + target)
 
 
-def _imports_in(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
-    """Attribute aliases and from-imports, both mapped to a module name."""
+def _scoped_functions(tree: ast.Module):
+    """(qualified name, function) with class and nesting scopes; last def wins."""
+    def walk(node: ast.AST, prefix: list[str]):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                yield from walk(child, prefix + [child.name])
+            elif isinstance(child, FUNC):
+                qualified = ".".join(prefix + [child.name])
+                yield qualified, child
+                yield from walk(child, prefix + [child.name])
+            else:
+                yield from walk(child, prefix)
+    yield from walk(tree, [])
+
+
+def _scope_imports(owner: ast.AST) -> tuple[dict[str, str], dict[str, str]]:
+    """Imports bound in this scope, including conditional branches, not nested scopes."""
     attrs: dict[str, str] = {}
     names: dict[str, str] = {}
-    for node in walk_nodes(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                attrs[alias.asname or alias.name.split(".")[0]] = alias.name
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            for alias in node.names:
-                if alias.name != "*":
-                    names[alias.asname or alias.name] = node.module
+
+    def walk(node: ast.AST):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Import):
+                for alias in child.names:
+                    attrs[alias.asname or alias.name.split(".")[0]] = alias.name
+            elif isinstance(child, ast.ImportFrom) and child.module:
+                for alias in child.names:
+                    if alias.name != "*":
+                        names[alias.asname or alias.name] = child.module
+            walk(child)
+
+    walk(owner)
     return attrs, names
 
 
 def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
     """A bounded call chain: request data -> helper -> ... -> sink.
 
-    Symbols are `(path, name)`. Two modules may define `get()` with different
-    meanings; a call is resolved through the import that names it, then to the
-    same module, then only if the name is unique project-wide. Anything still
-    ambiguous gets no edge: a wrong edge is worse than a missing one.
+    Symbols are `(path, qualified name)`. A call is resolved through the import
+    that names it in its own scope, then to the same module, then only if the
+    name is unique project-wide. An attribute call on an object we cannot name
+    (`obj.get()`) gets no edge; a wrong edge is worse than a missing one.
     """
     params_of: dict[Symbol, list[str]] = {}
     accepts_of: dict[Symbol, list[str]] = {}
     sinks_of: dict[Symbol, list[tuple[str, str]]] = {}
     by_name: dict[str, list[Symbol]] = {}
-    attrs_of: dict[str, dict[str, str]] = {}
-    from_of: dict[str, dict[str, str]] = {}
+    module_imports: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
+    local_imports: dict[Symbol, tuple[dict[str, str], dict[str, str]]] = {}
 
     for path, tree in index.trees.items():
-        attrs_of[path], from_of[path] = _imports_in(tree)
-        for func in funcs_of(tree):
-            symbol = (path, func.name)
+        module_imports[path] = _scope_imports(tree)
+        for qualified, func in _scoped_functions(tree):
+            symbol = (path, qualified)
             params = [a.arg for a in func.args.args if a.arg not in ("self", "cls")]
             kwonly = [a.arg for a in func.args.kwonlyargs]
             params_of[symbol] = params
             accepts_of[symbol] = params + kwonly
-            by_name.setdefault(func.name, []).append(symbol)
+            sinks_of[symbol] = []                 # a redefinition replaces the earlier body
+            local_imports[symbol] = _scope_imports(func)
+            bucket = by_name.setdefault(func.name, [])
+            if symbol not in bucket:
+                bucket.append(symbol)
             for call in calls_of(func):
                 kind = _sink_kind(call)
                 if kind and call.args:
                     touched = _names(call.args[0]) & set(params)
                     if touched:
-                        sinks_of.setdefault(symbol, []).append((kind, sorted(touched)[0]))
+                        sinks_of[symbol].append((kind, sorted(touched)[0]))
 
-    def resolve(path: str, call: ast.Call) -> Symbol | None:
+    def resolve(path: str, owner: Symbol, call: ast.Call) -> Symbol | None:
         parts = _call_name(call.func).split(".")
         short = parts[-1]
+        attrs, names = local_imports.get(owner, ({}, {}))
+        module_attrs, module_names = module_imports.get(path, ({}, {}))
         hint = ""
         if len(parts) > 1:
-            hint = attrs_of.get(path, {}).get(parts[0], "") or \
-                from_of.get(path, {}).get(parts[0], "")
+            alias = parts[0]
+            hint = attrs.get(alias, "") or module_attrs.get(alias, "")
+            if not hint:
+                return None                       # `obj.get()` where obj is not a module
         else:
-            hint = from_of.get(path, {}).get(short, "")
+            hint = names.get(short, "") or module_names.get(short, "")
         candidates = by_name.get(short, [])
         if not candidates:
             return None
@@ -474,11 +504,11 @@ def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
 
     edges_of: dict[Symbol, list[tuple[Symbol, str, object, str]]] = {}
     for path, tree in index.trees.items():
-        for func in funcs_of(tree):
-            symbol = (path, func.name)
+        for qualified, func in _scoped_functions(tree):
+            symbol = (path, qualified)
             owned = set(accepts_of[symbol])
             for call in calls_of(func):
-                callee = resolve(path, call)
+                callee = resolve(path, symbol, call)
                 if callee is None or callee == symbol:
                     continue
                 for position, argument in enumerate(call.args):
@@ -516,11 +546,12 @@ def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
 
     out: list[Finding] = []
     for path, tree in index.trees.items():
-        for func in funcs_of(tree):
+        for qualified, func in _scoped_functions(tree):
+            symbol = (path, qualified)
             _tainted, derived = _taint_of(func)
             for call in calls_of(func):
-                callee = resolve(path, call)
-                if callee is None or callee == (path, func.name):
+                callee = resolve(path, symbol, call)
+                if callee is None or callee == symbol:
                     continue
                 if callee[0] == path:                  # same file: the local pass already saw it
                     continue
@@ -1222,7 +1253,7 @@ def _later_rejects(func, target: ast.If) -> bool:
     either way. Nothing after the `if` means the function falls off and returns
     None, which does refuse.
     """
-    for node in walk_nodes(func):
+    for node in [func, *walk_nodes(func)]:
         for field_name in ("body", "orelse", "finalbody"):
             body = getattr(node, field_name, None)
             if not isinstance(body, list) or target not in body:
@@ -1384,7 +1415,9 @@ def _guarded_path(func, target: ast.AST, sink_line: int | None = None,
     sink has to sit inside the same block as the guard.
     """
     parents: dict[int, ast.AST] = {}
-    for node in walk_nodes(func):
+    # The cached node list excludes `func` so a weak key cannot keep itself
+    # alive; the parent map still has to start at `func` to see its children.
+    for node in [func, *walk_nodes(func)]:
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
 

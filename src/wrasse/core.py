@@ -21,6 +21,7 @@ from pathlib import Path
 
 
 FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+_CACHEABLE_ROOTS = (ast.Module,) + FUNCTION_TYPES
 
 _AST_WALKS: "weakref.WeakKeyDictionary[ast.AST, list[ast.AST]]" = weakref.WeakKeyDictionary()
 _AST_FILTERED: "weakref.WeakKeyDictionary[ast.AST, dict[str, list[ast.AST]]]" = (
@@ -30,18 +31,25 @@ _AST_FILTERED: "weakref.WeakKeyDictionary[ast.AST, dict[str, list[ast.AST]]]" = 
 def walk_nodes(node: ast.AST) -> list[ast.AST]:
     """Every node under `node`, computed once per tree for the life of the scan.
 
-    Rules used to call `ast.walk` independently; on a 435-file project that was
-    twelve million node visits for the same trees. The nodes are immutable, and
-    a weak key means the cache disappears with the tree.
+    Only whole modules and function definitions are cached. The cached list
+    excludes the root: a value that strongly references its own WeakKeyDictionary
+    key keeps the key alive forever, which is exactly the leak the cache would
+    otherwise introduce in a REPL or a long-lived API process. Nodes outside a
+    module/function are walked directly — they are small, and callers such as
+    `_names` rely on the root being included.
     """
+    if not isinstance(node, _CACHEABLE_ROOTS):
+        return list(ast.walk(node))
     nodes = _AST_WALKS.get(node)
     if nodes is None:
-        nodes = list(ast.walk(node))
+        nodes = [item for item in ast.walk(node) if item is not node]
         _AST_WALKS[node] = nodes
     return nodes
 
 
 def _filtered(node: ast.AST, key: str, predicate) -> list[ast.AST]:
+    if not isinstance(node, _CACHEABLE_ROOTS):
+        return [item for item in walk_nodes(node) if predicate(item)]
     cache = _AST_FILTERED.get(node)
     if cache is None:
         cache = {}

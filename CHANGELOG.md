@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0
+
+Stable release: the beta fixes plus the second static-audit pass.
+
+- **Reports are written atomically and never through a symlink.** HTML, JSON,
+  SARIF and text outputs share one writer: a temp file in the destination
+  directory plus `os.replace`, with an explicit refusal when the target is a
+  symlink or a directory.
+- **Cache management has the same boundary as cache loading.** `.wrasse` and
+  `cache.json` symlinks are refused by `load`, `clear` and `stats`; `stats`
+  enforces the size limit and reports structure, signature and version/ruleset
+  separately instead of calling an unsigned file valid.
+- **Only an external trusted file can clear the CI gate.** Repository
+  suppressions still hide a finding from the report, but `--fail-on` ignores
+  them; `WRASSE_TRUSTED_SUPPRESSIONS` must point to a protected file outside the
+  project. `approved_by` / `expires` remain metadata, not authentication.
+- **The AST cache no longer keeps its own key alive.** Cached values exclude the
+  root node, so a REPL or a long-lived API process can release old trees; a
+  `weakref` + `gc.collect()` test covers it.
+- **Call-graph symbols are scope-aware.** `(path, qualified name)` distinguishes
+  methods in different classes; imports resolve in the scope that contains the
+  call; an attribute call on an unknown object gets no edge.
+- **Terminal warnings sanitise repository-controlled names** and show control
+  characters as `[U+XXXX]`.
+- **Docs and stats are consistent:** one test count (321), the Roadmap baseline
+  matches the implementation, and the release checklist covers the new
+  boundaries.
+
 ## 1.1.0-beta.2
 
 Fixes from the static audit of 1.1.0-beta. Release blockers first.

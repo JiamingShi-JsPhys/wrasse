@@ -7,22 +7,23 @@
 
 ---
 
-## 实现状态（1.1.0-beta.2）
+## 实现状态（1.1.0）
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | L1 行级规则 | 已实现 | 凭据也扫描注释和文档字符串 |
 | L2 结构规则 | 已实现 | 数据流最多两层，符号按 `(path, name)` 解析 |
 | 增量缓存 | 已实现 | 每文件 L1；HMAC 签名，密钥在项目之外 |
-| 抑制 | 已实现 | 理由必填；宽泛抑制需 `approved_by` + 未过期 `expires` 才能放行门禁 |
+| 抑制 | 已实现 | 仓库内配置只影响报告；门禁只认 `WRASSE_TRUSTED_SUPPRESSIONS` 指向的项目外受保护文件 |
+| 报告写入 | 已实现 | 原子写入；拒绝符号链接和目录目标 |
 | SARIF | 已实现 | 稳定 id、`ruleIndex`、`primaryLocationLineHash`、verified `fixes` |
 | Java | 部分实现 | 5 条规则，无深度 AST |
 | MCP Server / IDE 集成 | 计划 | 不在 1.1.0 范围 |
 | 自动改写源码 | 不做 | 只给候选行，不应用补丁 |
 
-> `approved_by` / `expires` 是策略字段，不是身份验证。部署侧必须用 CODEOWNERS 或分支保护
-> `.wrasse/ignore.json`，否则 PR 作者可以自行填写并通过宽泛抑制放行门禁。wrasse 只负责
-> 执行条目，不负责证明审批人是谁。
+> 仓库内的 suppression 只改变报告，不改变门禁。`WRASSE_TRUSTED_SUPPRESSIONS` 必须是项目外的
+> 绝对路径、非符号链接，并由 CI 放在 PR 无法修改的位置。`approved_by` / `expires` 只是说明
+> 字段，不是身份验证；wrasse 无法证明审批人是谁。
 
 ---
 

@@ -5,7 +5,7 @@ after the OS file cache had been warmed, on this machine:
 
 - Windows 11, Python 3.12
 - `wrasse audit <path> --offline --no-state --format json`
-- 1.1.0-beta.2 working tree, before and after the precision/performance changes
+- 1.1.0 working tree, before and after the precision/performance changes
 
 Project names are withheld; the file counts are enough to reproduce the shape.
 These are single runs, not a public performance claim: use them as a regression
@@ -42,10 +42,10 @@ L1 pass is reused; structural rules always re-run on the full index.
 
 Findings were identical between cold and warm runs (11/11 and 0/0).
 
-## 1.1.0-beta.2 hot-path pass (ECC benchmark loop)
+## 1.1.0 hot-path pass (ECC benchmark loop)
 
 Metric: median wall time of five interleaved cold scans per project
-(`--offline --no-state --format json`). Hard constraints: the 307-test suite,
+(`--offline --no-state --format json`). Hard constraints: the 321-test suite,
 identical findings on seven real projects, secure corpus at zero, playground at
 13. Baseline and candidate were measured alternately from two source trees to
 cancel machine drift.

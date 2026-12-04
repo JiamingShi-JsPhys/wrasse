@@ -23,7 +23,7 @@ from . import facts, structure, term
 from .core import (SEVERITY_RANK, Confidence, Evidence, Finding, Mainline, ProjectIndex, Severity,
                    Status, build_index, mask_text, read_text, safe_read)
 from .report import (C, _marks, clean, display_command, render_html, render_json, render_sarif,
-                     render_text, term_width)
+                     render_text, term_width, visible)
 from .rules import RULES
 
 STATE_DIR = ".wrasse"
@@ -417,17 +417,18 @@ def cmd_audit(args) -> int:
 
     suppressed = 0
     gate_suppressed: list[Finding] = []
-    suppressions = suppress_mod.load(root)
+    suppressions = suppress_mod.load(root) + suppress_mod.load_trusted(root)
     if suppressions:
         findings, pairs = suppress_mod.apply(findings, suppressions)
         suppressed = len(pairs)
         gate_suppressed = [f for f, entry in pairs if not suppress_mod.gate_trusted(entry)]
         if suppressed:
             extra = (f"; {len(gate_suppressed)} still count toward --fail-on "
-                     "(broad entry without approved_by + unexpired expires)"
+                     f"(repository suppressions are report-only; set "
+                     f"{suppress_mod.TRUST_ENV} to a protected file outside the repo)"
                      if gate_suppressed else "")
-            print(f"wrasse: {suppressed} finding(s) suppressed by .wrasse/"
-                  f"{suppress_mod.IGNORE_FILE}{extra}", file=sys.stderr)
+            print(f"wrasse: {suppressed} finding(s) suppressed by suppression config{extra}",
+                  file=sys.stderr)
 
     if args.diff:
         ranges = changed_lines(root, args.diff)
@@ -464,21 +465,21 @@ def cmd_audit(args) -> int:
                            command=display_command("wrasse audit", args.path, term_width()),
                            mode=args.mode, files=len(index.files),
                            elapsed=elapsed, unknown=unknown, ordinals=ordinals)
-        _write(text, args.output)
+        code = _write(text, args.output)
     elif args.format == "json":
-        _write(render_json(findings, files=len(index.files), elapsed=elapsed, mode=args.mode,
-                           unknown=unknown, skipped=index.skipped, complete=not index.truncated,
-                           suppressed=suppressed, suppressed_blocking=len(gate_suppressed)),
-               args.output)
+        code = _write(render_json(findings, files=len(index.files), elapsed=elapsed,
+                                  mode=args.mode, unknown=unknown, skipped=index.skipped,
+                                  complete=not index.truncated, suppressed=suppressed,
+                                  suppressed_blocking=len(gate_suppressed)), args.output)
     elif args.format == "sarif":
-        _write(render_sarif(findings, skipped=index.skipped, complete=not index.truncated),
-               args.output)
+        code = _write(render_sarif(findings, skipped=index.skipped,
+                                   complete=not index.truncated), args.output)
     else:
-        target = Path(args.output or "report.html")
-        target.write_text(render_html(findings, root=root, lang=args.lang, index=index,
-                                      skipped=index.skipped, complete=not index.truncated,
-                                      context=args.context), encoding="utf-8")
-        print(f"wrote {target}")
+        code = _write(render_html(findings, root=root, lang=args.lang, index=index,
+                                  skipped=index.skipped, complete=not index.truncated,
+                                  context=args.context), args.output or "report.html")
+    if code:
+        return code
 
     threshold = FAIL_RANK.get(args.fail_on, 1)
     blocking = [] if args.fail_on == "none" else [
@@ -488,7 +489,7 @@ def cmd_audit(args) -> int:
         # Say it before any return: a truncated scan with findings used to exit 2
         # silently, and the missing warning is the part that matters.
         if index.skipped:
-            names = ", ".join(index.skipped[:3])
+            names = ", ".join(visible(str(name)) for name in index.skipped[:3])
             more = "" if len(index.skipped) <= 3 else f" and {len(index.skipped) - 3} more"
             print(f"wrasse: {len(index.skipped)} file(s) were not scanned ({names}{more}) "
                   f"— results cover part of the project", file=sys.stderr)
@@ -505,12 +506,44 @@ def cmd_audit(args) -> int:
     return 0
 
 
-def _write(text: str, output: str | None) -> None:
-    if output:
-        Path(output).write_text(text, encoding="utf-8")
-        print(f"wrote {output}")
-    else:
+def _write(text: str, output: str | None) -> int:
+    """Write a report atomically, refusing to follow a symlink.
+
+    `Path.write_text("report.html")` follows a repository-supplied symlink and
+    overwrites its target. A temp file in the same directory plus `os.replace`
+    replaces the link itself, and the explicit check gives a clear error.
+    """
+    if not output:
         sys.stdout.write(text)
+        return 0
+    target = Path(output)
+    if target.is_symlink():
+        print(f"wrasse: {target} is a symlink — refusing to write the report",
+              file=sys.stderr)
+        return 3
+    if target.exists() and target.is_dir():
+        print(f"wrasse: {target} is a directory — refusing to write the report",
+              file=sys.stderr)
+        return 3
+    tmp_name = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(dir=str(target.parent),
+                                        prefix=f".{target.name}-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp_name, target)
+        tmp_name = None
+    except OSError as exc:
+        print(f"wrasse: could not write {target}: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    print(f"wrote {target}")
+    return 0
 
 
 def cmd_preflight(args) -> int:
@@ -854,9 +887,11 @@ def cmd_cache(args) -> int:
             print(f"wrasse: nothing to clear at {store.path}")
         return 0
     info = store.stats()
-    state = "valid" if info["valid"] else f"cold ({info['reason']})"
+    state = "reusable" if info["valid"] else f"cold ({info['reason']})"
     print(f"cache    {info['path']}")
     print(f"entries  {info['entries']}   {info['bytes']} bytes   {state}")
+    print(f"layers   exists={info['exists']} structure={info['structure']} "
+          f"signature={info['signature']} matches={info['matches']}")
     config = info.get("config")
     if isinstance(config, dict):
         print(f"written  mode={config.get('mode')} focus={config.get('focus')} "

@@ -6,7 +6,7 @@ Deterministic rules, no model, no network by default, no API key.
 
 **English** · [简体中文](README_zh.md)
 
-**Version:** 1.1.0-beta.2 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
+**Version:** 1.1.0 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
 
 ---
 
@@ -20,7 +20,7 @@ It answers two questions.
 
 Every finding carries the file, the line, the source text and the reason. The red line is what you have; the green line is what to put there. Where a correct generic replacement cannot be proven, the green line says so and does not invent one: a wrong patch makes the problem look fixed.
 
-62 rules. 307 tests. Nothing calls a model.
+62 rules. 321 tests. Nothing calls a model.
 
 ## What a finding looks like
 
@@ -151,7 +151,8 @@ Every item below has a test.
 - It reads only regular files inside the project, and writes only `.wrasse/` inside it.
 - Offline by default. `--online` is the only thing that leaves the machine, and it says so when it does.
 - A cached scan returns exactly what a cold scan returns; only per-file L1 results are cached and structural rules always re-run. The cache is signed with a key kept outside the project, so a repository cannot ship a cache that hides a finding.
-- A suppressed finding keeps a non-empty reason; an entry without one is ignored, and the count is still reported. A broad rule+file suppression needs `approved_by` and an unexpired `expires` before it can clear `--fail-on`.
+- A suppressed finding keeps a non-empty reason; an entry without one is ignored, and the count is still reported. Repository suppressions hide a finding from the report but never clear `--fail-on`; only `WRASSE_TRUSTED_SUPPRESSIONS`, pointing to a protected file outside the project, can.
+- Report output is written atomically and refuses a symlink target; cache management refuses a symlinked `.wrasse`.
 - Credentials are scanned in comments and docstrings too; skipping a comment applies to code rules, not to secrets.
 - A SARIF `fixes` replacement is emitted only for a `verified` one-line fix; templates and manual notes never become patches.
 
@@ -194,7 +195,7 @@ Every item below has a test.
 python -m unittest discover -s tests
 ```
 
-307 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
+321 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
 
 ## License
 

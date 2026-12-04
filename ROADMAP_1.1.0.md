@@ -16,12 +16,14 @@
 | 项 | 事实 |
 |---|---|
 | 规则 | 62 条，severity 只有 critical / high / medium |
-| 测试 | 307 个（Python），另有 6 个 npm 启动器测试 |
+| 测试 | 321 个（Python），另有 6 个 npm 启动器测试 |
 | 语料 | 53 组埋点（62 条 finding）、16 个安全样本 |
 | 凭据脱敏 | 已覆盖 `scheme://user:pw@`、`?password=`、Oracle、JDBC、provider key、长随机串；在 Finding 创建时统一处理 |
 | 文件边界 | symlink 目录/文件一律不跟随；超大文件、超预算记入 `skipped` 并让退出码为 4；`safe_read` 再 resolve |
-| 数据流 | 跨函数**一跳**，`structure._interproc` 明确注释了边界 |
-| 增量扫描 | 无 |
+| 数据流 | 最多两层函数；符号为 `(path, qualified name)`，import 按作用域解析，歧义不建边 |
+| 增量扫描 | 每文件 L1 缓存，HMAC 签名；结构性规则每次在完整索引上重跑 |
+| 报告写入 | 统一原子写入，拒绝符号链接目标 |
+| Suppression | 仓库内配置只影响报告；门禁只认 `WRASSE_TRUSTED_SUPPRESSIONS` 指向的受保护文件 |
 
 公开评审里「连接串密码未脱敏」「symlink 未处理」「自动修复无验证器」三条已经过时或前提不成立：wrasse 不应用补丁，`fix.minus/plus` 只是展示。
 

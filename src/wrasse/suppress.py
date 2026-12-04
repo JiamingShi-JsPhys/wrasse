@@ -9,12 +9,14 @@ kept visible in the file where a reviewer can see the stale decision.
 from __future__ import annotations
 
 import json
-from datetime import date
+import os
 from pathlib import Path
 
 from .core import Finding, safe_read
 
 IGNORE_FILE = "ignore.json"
+TRUST_ENV = "WRASSE_TRUSTED_SUPPRESSIONS"
+MAX_TRUSTED_BYTES = 1024 * 1024
 
 
 def _valid(entry: object) -> dict | None:
@@ -39,10 +41,7 @@ def _valid(entry: object) -> dict | None:
     return out
 
 
-def load(root: Path) -> list[dict]:
-    text = safe_read(root, root / ".wrasse" / IGNORE_FILE)
-    if not text:
-        return []
+def _entries(text: str) -> list[dict]:
     try:
         data = json.loads(text)
     except (json.JSONDecodeError, ValueError):
@@ -51,6 +50,38 @@ def load(root: Path) -> list[dict]:
     if not isinstance(items, list):
         return []
     return [entry for entry in (_valid(item) for item in items) if entry is not None]
+
+
+def load(root: Path) -> list[dict]:
+    """Suppressions from the repository: they change the report, never the gate."""
+    return _entries(safe_read(root, root / ".wrasse" / IGNORE_FILE))
+
+
+def load_trusted(root: Path) -> list[dict]:
+    """Gate-affecting suppressions from a protected file outside the repository.
+
+    `WRASSE_TRUSTED_SUPPRESSIONS` must be an absolute path outside the scanned
+    project. A PR can edit a file inside the repository, so nothing there is
+    trusted to clear the gate on its own.
+    """
+    raw = os.environ.get(TRUST_ENV, "").strip()
+    if not raw:
+        return []
+    path = Path(raw).expanduser()
+    if not path.is_absolute() or path.is_symlink():
+        return []
+    try:
+        if path.resolve().is_relative_to(root.resolve()):
+            return []
+        if path.stat().st_size > MAX_TRUSTED_BYTES:
+            return []
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    entries = _entries(text)
+    for entry in entries:
+        entry["_trusted"] = True
+    return entries
 
 
 def _matches(finding: Finding, entry: dict) -> bool:
@@ -62,29 +93,14 @@ def _matches(finding: Finding, entry: dict) -> bool:
     return line is None or line == finding.line
 
 
-def gate_trusted(entry: dict, today: date | None = None) -> bool:
-    """Whether this entry may take a finding out of the CI gate.
+def gate_trusted(entry: dict) -> bool:
+    """Only a protected file outside the repository may clear the CI gate.
 
-    A precise entry (stable id or a line) was reviewed against one finding. A
-    broad rule+file entry can hide a whole class of issues, so it needs an
-    approver and an expiry — a PR author cannot add one for themselves.
-
-    `approved_by` is a policy string, not proof of identity: wrasse cannot
-    verify who wrote it. Deployments must protect the ignore file itself
-    (CODEOWNERS / branch protection) for this check to mean anything.
+    A precise entry from the repository is still repository-controlled: the
+    commit that adds it is the commit being scanned. Deployment sets
+    `WRASSE_TRUSTED_SUPPRESSIONS` to a file the PR cannot edit.
     """
-    if entry.get("id") or entry.get("line") is not None:
-        return True
-    if not entry.get("approved_by"):
-        return False
-    expires = entry.get("expires")
-    if not isinstance(expires, str):
-        return False
-    try:
-        expiry = date.fromisoformat(expires)
-    except ValueError:
-        return False
-    return expiry >= (today or date.today())
+    return entry.get("_trusted") is True
 
 
 def apply(findings: list[Finding], entries: list[dict]) -> tuple[list[Finding], list[tuple[Finding, dict]]]:
@@ -93,9 +109,10 @@ def apply(findings: list[Finding], entries: list[dict]) -> tuple[list[Finding], 
     kept: list[Finding] = []
     suppressed: list[tuple[Finding, dict]] = []
     for finding in findings:
-        entry = next((item for item in entries if _matches(finding, item)), None)
-        if entry is None:
+        matches = [item for item in entries if _matches(finding, item)]
+        if not matches:
             kept.append(finding)
-        else:
-            suppressed.append((finding, entry))
+            continue
+        entry = next((item for item in matches if item.get("_trusted")), matches[0])
+        suppressed.append((finding, entry))
     return kept, suppressed

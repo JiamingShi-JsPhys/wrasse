@@ -169,10 +169,16 @@ class Cache:
 
     # ---------------------------------------------------------------- read
 
+    def _location_ok(self) -> bool:
+        """.wrasse or cache.json may be a link a repository shipped."""
+        if self.dir.is_symlink() or (self.dir.exists() and not self.dir.is_dir()):
+            return False
+        return not self.path.is_symlink()
+
     def load(self) -> bool:
         """JSON is safe to parse; nothing here is executed. Any surprise: cold."""
         self.entries, self.valid = {}, False
-        if self.path.is_symlink():
+        if not self._location_ok():
             return False
         text = safe_read(self.root, self.path, max_bytes=MAX_CACHE_BYTES)
         if not text:
@@ -280,7 +286,7 @@ class Cache:
     # ---------------------------------------------------------------- admin
 
     def clear(self) -> bool:
-        if self.path.is_symlink() or not self.path.exists():
+        if not self._location_ok() or not self.path.exists():
             return False
         try:
             self.path.unlink()
@@ -289,32 +295,54 @@ class Cache:
             return False
 
     def stats(self) -> dict:
-        """Read the file without deciding that a different config makes it wrong."""
-        info = {"path": self.path, "valid": False, "entries": 0, "bytes": 0,
-                "version": __version__, "ruleset": self.ruleset[:12], "reason": ""}
-        if self.path.is_symlink():
-            info["reason"] = "symlink"
+        """Report the layers separately; `valid` means the scanner can reuse it."""
+        info = {"path": self.path, "exists": False, "valid": False, "entries": 0,
+                "bytes": 0, "version": __version__, "ruleset": self.ruleset[:12],
+                "reason": "", "structure": False, "signature": False, "matches": False}
+        if not self._location_ok():
+            info["reason"] = "unsafe location (symlink)"
             return info
         if not self.path.exists():
             info["reason"] = "no cache"
             return info
+        info["exists"] = True
         try:
-            info["bytes"] = self.path.stat().st_size
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, ValueError):
+            size = self.path.stat().st_size
+            info["bytes"] = size
+            if size > MAX_CACHE_BYTES:
+                info["reason"] = "too large"
+                return info
+        except OSError:
             info["reason"] = "unreadable"
+            return info
+        text = safe_read(self.root, self.path, max_bytes=MAX_CACHE_BYTES)
+        if not text:
+            info["reason"] = "unreadable"
+            return info
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            info["reason"] = "not JSON"
             return info
         if not isinstance(data, dict):
             info["reason"] = "not an object"
-        elif data.get("schema") != SCHEMA:
+            return info
+        info["structure"] = True
+        mac = data.pop("mac", None)
+        if not isinstance(mac, str) or mac != _mac(data):
+            info["reason"] = "signature"
+            return info
+        info["signature"] = True
+        if data.get("schema") != SCHEMA:
             info["reason"] = "schema"
         elif data.get("version") != __version__:
             info["reason"] = f"version {data.get('version')}"
         elif data.get("ruleset") != self.ruleset:
             info["reason"] = "rule set changed"
         else:
+            info["matches"] = True
             info["valid"] = True
-        files = data.get("files") if isinstance(data, dict) else None
+        files = data.get("files")
         info["entries"] = len(files) if isinstance(files, dict) else 0
-        info["config"] = data.get("config") if isinstance(data, dict) else None
+        info["config"] = data.get("config")
         return info

@@ -57,10 +57,18 @@ python -m venv /tmp/wrasse-venv
 
 ## CI trust boundary (suppressions)
 
-- [ ] `.wrasse/ignore.json` is protected by CODEOWNERS or branch protection, so a PR cannot add `approved_by` / `expires` to itself. wrasse executes the entry; it cannot verify who approved it.
-- [ ] A broad `rule` + `file` suppression without `approved_by` hides the finding but still exits 2.
-- [ ] The same entry with `approved_by` and a future `expires` exits 0; an expired entry exits 2 again.
-- [ ] A precise `id` or `line` suppression exits 0, and the suppressed count is still reported.
+- [ ] Repository suppressions hide findings but never clear `--fail-on`; the audit still exits 2.
+- [ ] `WRASSE_TRUSTED_SUPPRESSIONS` points to an absolute file outside the project; entries there clear the gate.
+- [ ] A trusted path inside the project, a relative path, or a symlink is ignored.
+- [ ] The trusted file is stored where a PR cannot edit it (CI secret, protected mount, or a separate repository).
+
+## Output and cache boundaries
+
+- [ ] A symlinked `report.html` / `-o` target is refused with exit 3, and the sentinel outside the project is unchanged.
+- [ ] Writing a report replaces the file atomically; an existing symlink is not followed.
+- [ ] `wrasse cache clear` refuses a symlinked `.wrasse` directory and leaves the external file intact.
+- [ ] `wrasse cache stats` reports structure, signature, and version/ruleset separately; an unsigned, oversized or tampered cache is not called reusable.
+- [ ] A cached module and a cached function can both be collected (`weakref` + `gc.collect()`).
 
 ## Integrations
 

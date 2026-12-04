@@ -39,6 +39,14 @@ def clean(text: str) -> str:
     return text.translate(_BAD_BYTES).translate(_VISIBLE)
 
 
+_CONTROL_VISIBLE = {code: f"[U+{code:04X}]" for code in _BAD_BYTES}
+
+
+def visible(text: str) -> str:
+    """For untrusted names shown to a human: keep control characters, but show them."""
+    return text.translate(_CONTROL_VISIBLE).translate(_VISIBLE)
+
+
 def one_line(text: str) -> str:
     """For a field printed on one line: nothing may start a forged entry."""
     return (clean(text).replace(chr(10), " ").replace(chr(13), " ").replace(chr(9), " ")
