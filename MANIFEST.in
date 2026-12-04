@@ -6,7 +6,10 @@ include SECURITY.md
 include CONTRIBUTING.md
 include CHANGELOG.md
 include REVIEW.md
+include ROADMAP_1.1.0.md
 include docs/commands.md
+include docs/benchmark.md
+include docs/release-checklist.md
 include docs/reading.html
 include docs/rules.html
 include docs/architecture.md
@@ -14,6 +17,7 @@ include docs/finding-card.png
 include docs/finding-card_zh.png
 graft tests
 graft examples/showcase
+graft integrations
 prune tests/__pycache__
 prune examples/showcase/__pycache__
 global-exclude *.pyc

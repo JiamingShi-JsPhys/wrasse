@@ -1,14 +1,15 @@
-"""Rule registry — 24 rules for 1.0.0, with bilingual copy and fix templates.
+"""Rule registry — 62 rules for 1.1.0, with bilingual copy and fix templates.
 
 A rule carries everything needed to explain itself without a model:
-title, why, the red/green fix lines, and the preset prompt copied by `e`.
+title, why, the red/green fix lines, the CWE it answers to, and the preset
+prompt copied by `e`.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .core import Mainline, Severity, Status
+from .core import Confidence, Mainline, Severity, Status
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,8 @@ class Rule:
     minus: dict
     plus: dict
     prompt: dict
+    confidence: Confidence = Confidence.HIGH
+    cwe: tuple[str, ...] = ()
 
     def t(self, lang: str) -> dict:
         return {
@@ -33,13 +36,93 @@ class Rule:
         }
 
 
+# The weakness each rule answers to. A rule with no entry here is a rule whose
+# CWE nobody decided; `test_every_rule_has_a_cwe` refuses that.
+CWE_BY_ID: dict[str, tuple[str, ...]] = {
+    "agent/env-not-ignored": ("CWE-526",),
+    "agent/hidden-instructions": ("CWE-506",),
+    "api/unbounded-query": ("CWE-770",),
+    "auth/insecure-token-source": ("CWE-330",),
+    "auth/jwt-misuse": ("CWE-347",),
+    "auth/md5-sha1-password": ("CWE-328",),
+    "auth/weak-password-hash": ("CWE-916",),
+    "authz/admin-route-unprotected": ("CWE-862",),
+    "authz/mass-assignment": ("CWE-915",),
+    "authz/partial-role-check": ("CWE-863",),
+    "authz/query-without-owner": ("CWE-639",),
+    "authz/route-without-auth": ("CWE-306",),
+    "code/command-injection": ("CWE-78",),
+    "code/dynamic-eval": ("CWE-95",),
+    "code/fail-open": ("CWE-636",),
+    "code/nosql-injection": ("CWE-943",),
+    "code/open-redirect": ("CWE-601",),
+    "code/sql-string-built": ("CWE-89",),
+    "code/ssrf": ("CWE-918",),
+    "code/ssti": ("CWE-1336",),
+    "code/unsafe-deserialization": ("CWE-502",),
+    "code/weak-crypto": ("CWE-327",),
+    "code/xss-output": ("CWE-79",),
+    "config/allowed-hosts-wildcard": ("CWE-942",),
+    "config/api-docs-public": ("CWE-200",),
+    "config/autoescape-off": ("CWE-79",),
+    "config/cookie-flags": ("CWE-614",),
+    "config/cors-wildcard-credentials": ("CWE-942",),
+    "config/csrf-exempt": ("CWE-352",),
+    "config/debug-enabled": ("CWE-489",),
+    "config/host-check-disabled": ("CWE-16",),
+    "config/object-storage-public-acl": ("CWE-732",),
+    "config/rate-limit-key": ("CWE-770",),
+    "config/tls-verification-off": ("CWE-295",),
+    "deps/insecure-source": ("CWE-494",),
+    "deps/lockfile-integrity": ("CWE-494",),
+    "deps/new-package": ("CWE-1104",),
+    "deps/package-not-found": ("CWE-1104",),
+    "deps/typosquat": ("CWE-1104",),
+    "deps/undeclared-import": ("CWE-1104",),
+    "deps/version-not-found": ("CWE-1104",),
+    "error/stack-to-client": ("CWE-209",),
+    "input/untyped-body": ("CWE-915",),
+    "leak/machine-path": ("CWE-200",),
+    "license/mismatch": ("CWE-1053",),
+    "log/injection": ("CWE-117",),
+    "log/sensitive-field": ("CWE-532",),
+    "net/ephemeral-host": ("CWE-829",),
+    "net/request-without-timeout": ("CWE-400",),
+    "response/model-leaks-secret": ("CWE-200",),
+    "response/pii-fields": ("CWE-359",),
+    "secret/assignment-entropy": ("CWE-798",),
+    "secret/default-credentials": ("CWE-1392",),
+    "secret/frontend-env": ("CWE-798",),
+    "secret/in-frontend-bundle": ("CWE-798",),
+    "secret/in-git-history": ("CWE-798",),
+    "secret/private-key-block": ("CWE-321",),
+    "secret/provider-key": ("CWE-798",),
+    "spring/cors-wildcard": ("CWE-942",),
+    "spring/csrf-disabled": ("CWE-352",),
+    "spring/permit-all": ("CWE-862",),
+    "upload/path-from-filename": ("CWE-22",),
+}
+
+# Rules that are confirmed but still a judgement call. Everything else inherits
+# high from `confirmed` and medium from `needs_review`.
+CONFIDENCE_OVERRIDES = {
+    "secret/assignment-entropy": Confidence.MEDIUM,   # entropy is a heuristic
+    "code/ssrf": Confidence.MEDIUM,                   # structural, one URL shape
+    "deps/new-package": Confidence.MEDIUM,            # age is a proxy, not proof
+    "license/mismatch": Confidence.MEDIUM,            # labels drift, files decide
+}
+
+
 def _r(id, mainline, severity, status, title_en, title_zh, why_en, why_zh, minus, plus, prompt_en, prompt_zh) -> Rule:
+    inherited = Confidence.HIGH if status is Status.CONFIRMED else Confidence.MEDIUM
     return Rule(
         id=id, mainline=mainline, severity=severity, status=status,
         title={"en": title_en, "zh": title_zh},
         why={"en": why_en, "zh": why_zh},
         minus={"en": minus, "zh": minus}, plus={"en": plus, "zh": plus},
         prompt={"en": prompt_en, "zh": prompt_zh},
+        confidence=CONFIDENCE_OVERRIDES.get(id, inherited),
+        cwe=CWE_BY_ID.get(id, ()),
     )
 
 

@@ -201,23 +201,25 @@ class Evidence:
     snippet: str          # 已脱敏
     note: str = ""
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class Finding:
-    id: str               # 稳定 id：rule + 文件 + 行 + 片段 hash，跨扫描不变
-    rule: str             # secret/aws-access-key, authz/missing-ownership
-    category: str
+    rule: str                     # secret/provider-key, authz/query-without-owner
     title: str
-    severity: Literal["critical", "high", "medium", "low", "info"]
-    confidence: float     # 0..1，与 severity 分离
-    status: Literal["confirmed", "needs_review", "unknown"]
-    layer: Literal["L1", "L2", "L3"]
+    mainline: Mainline            # privacy | ai
+    severity: Severity            # critical | high | medium | low
+    status: Status                # confirmed | needs_review
     file: str
     line: int
-    evidence: list[Evidence]   # 非空；为空则不是 finding
-    remediation: str
-    dataflow: list[str]        # L2 用：source → hop → sink
-    dismissed: bool = False
-    dismissed_reason: str = ""
+    column: int
+    why: str
+    minus: list[str]              # 红行，交给任何渲染器之前已脱敏
+    plus: list[str]               # 绿行，同上
+    evidence: list[Evidence]      # 非空；为空则不是 finding
+    prompt: str                   # 预设提示词，变量已替换
+    id: str                       # WR- + sha1(rule | file | minus)[:8]，跨扫描稳定
+    fix_kind: Literal["verified", "template", "manual"]
+    confidence: Confidence        # high | medium | low，与 severity 分离
+    cwe: tuple[str, ...]          # 至少一个，由 rules.CWE_BY_ID 决定
 ```
 
 两条不可协商的规则：

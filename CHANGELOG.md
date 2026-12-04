@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.1.0b0
+
+Engineering release. The rule set is unchanged; what changes is what can be
+proven, what the engine follows, and what a repeated scan costs. Scope and
+ordering: [ROADMAP_1.1.0.md](ROADMAP_1.1.0.md).
+
+- **One version string.** `src/wrasse/__init__.py` is the source;
+  `pyproject.toml` reads it with `attr`, and a test fails when npm or either
+  README drifts. Documented test counts are checked the same way, including
+  `CONTRIBUTING.md`, which had been stale since the first release.
+- **Masking is tested on every renderer, not just the terminal.** Text, JSON,
+  SARIF and HTML are asserted to contain no raw credential, and connection
+  strings cover PostgreSQL, Redis, JDBC, Oracle and MongoDB forms.
+- **Severity and confidence are now separate fields.** Every rule carries a
+  confidence (high / medium / low) and at least one CWE; `wrasse rules show`
+  prints them, and JSON and SARIF carry them per finding. A critical rule can
+  fire with medium confidence without pretending otherwise.
+- **SARIF is usable by code scanning.** Results carry a `partialFingerprints`
+  entry built from the stable finding id, `ruleIndex` for each rule, and a
+  `fixes` replacement only for `verified` one-line fixes. Templates and manual
+  notes never become patches.
+- **Data flow follows two function boundaries instead of one.** A request value
+  passed through two helpers to an SQL, shell, path, SSRF or XSS sink is now
+  reported with the chain in the evidence. Depth is bounded per path; a third
+  helper is not followed, and recursive edges are cut.
+- **Incremental scan.** Line-level results are cached in `.wrasse/cache.json`
+  and reused for files whose content, rule set, config and wrasse version all
+  match. Structural rules always run on the full index, so a cache can never
+  hide a cross-file finding. A corrupt or mismatched cache is ignored, never
+  repaired by guessing. `--no-cache` disables it; `wrasse cache stats | clear`
+  manages it.
+- **Suppressions need a reason.** `.wrasse/ignore.json` accepts a finding by
+  rule and file (or by stable id), but an entry without a non-empty reason is
+  dropped. Suppressed findings leave the report, the count goes to stderr and
+  to `summary.suppressed` in JSON, and `wrasse suppress add | list | remove`
+  writes the file. Nothing disappears without a sentence explaining why.
+- **Two confirmed false positives are gone, with regression tests.** A character
+  alphabet (`_TOKEN_ALPHABET`) is no longer a hard-coded credential, and
+  `path.write_text(content)` is judged by its receiver rather than by the text
+  being written; a `slugify()`-derived name is no longer read as an uploaded
+  filename.
+- **Every `requirements*.txt` in a folder counts**, not just `requirements.txt`
+  and `requirements-dev.txt`. A Pillow import declared only in
+  `requirements-build.txt` no longer looks undeclared.
+- **Scan time on real projects fell by about 3x** (seven local projects, 33–510
+  files). Each rule used to walk the same AST independently; the walk is now
+  cached per tree, rules that need `log` / `pickle` / `requests` skip files that
+  cannot contain them, and literal patterns are compiled once instead of being
+  looked up through `re.search(...)` per line. Cold vs cached numbers and the
+  finding-by-finding precision review are in [docs/benchmark.md](docs/benchmark.md).
+- **A missing dependency names the manifest it is missing from** — the nearest
+  `requirements*.txt` / `pyproject.toml`, or `package.json` for a JS import —
+  instead of saying "any manifest". The nested requirements that apply to a
+  skill are the ones it is judged against.
+- **Boundary regressions have tests:** symlinked files are skipped and reported,
+  `safe_read` refuses paths outside the project, every finding has a known
+  `fix_kind`, and SARIF output is checked for the 2.1.0 shape GitHub accepts.
+- `ROADMAP_1.1.0.md` and `docs/release-checklist.md`: the milestones, the file
+  each one touches, and the condition that makes it done.
+
 ## 1.0.1
 
 Fixes for the install path, not the rules.

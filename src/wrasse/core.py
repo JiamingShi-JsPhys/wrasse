@@ -12,9 +12,57 @@ import json
 import os
 import re
 import tomllib
+import weakref
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+
+# ---------------------------------------------------------------- ast cache
+
+
+FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+_AST_WALKS: "weakref.WeakKeyDictionary[ast.AST, list[ast.AST]]" = weakref.WeakKeyDictionary()
+_AST_FILTERED: "weakref.WeakKeyDictionary[ast.AST, dict[str, list[ast.AST]]]" = (
+    weakref.WeakKeyDictionary())
+
+
+def walk_nodes(node: ast.AST) -> list[ast.AST]:
+    """Every node under `node`, computed once per tree for the life of the scan.
+
+    Rules used to call `ast.walk` independently; on a 435-file project that was
+    twelve million node visits for the same trees. The nodes are immutable, and
+    a weak key means the cache disappears with the tree.
+    """
+    nodes = _AST_WALKS.get(node)
+    if nodes is None:
+        nodes = list(ast.walk(node))
+        _AST_WALKS[node] = nodes
+    return nodes
+
+
+def _filtered(node: ast.AST, key: str, predicate) -> list[ast.AST]:
+    cache = _AST_FILTERED.get(node)
+    if cache is None:
+        cache = {}
+        _AST_FILTERED[node] = cache
+    found = cache.get(key)
+    if found is None:
+        found = [item for item in walk_nodes(node) if predicate(item)]
+        cache[key] = found
+    return found
+
+
+def funcs_of(node: ast.AST) -> list[ast.AST]:
+    return _filtered(node, "func", lambda n: isinstance(n, FUNCTION_TYPES))
+
+
+def calls_of(node: ast.AST) -> list[ast.AST]:
+    return _filtered(node, "call", lambda n: isinstance(n, ast.Call))
+
+
+def classes_of(node: ast.AST) -> list[ast.AST]:
+    return _filtered(node, "class", lambda n: isinstance(n, ast.ClassDef))
 
 # ---------------------------------------------------------------- models
 
@@ -36,6 +84,18 @@ SEVERITY_LABEL = {
 class Status(str, Enum):
     CONFIRMED = "confirmed"
     NEEDS_REVIEW = "needs_review"
+
+
+class Confidence(str, Enum):
+    """How sure the engine is that the reported line is the problem it names.
+
+    Severity is impact; confidence is certainty. A critical rule can fire with
+    medium confidence, and that is not a contradiction.
+    """
+
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
 
 
 class Mainline(str, Enum):
@@ -74,6 +134,8 @@ class Finding:
     # "verified": the green line is a concrete replacement for this line.
     # "template": a shape to adapt. "manual": no automatic fix is offered.
     fix_kind: str = "template"
+    confidence: Confidence = Confidence.HIGH
+    cwe: tuple[str, ...] = ()
 
     def finalize(self) -> "Finding":
         seed = f"{self.rule}|{self.file}|{' '.join(self.minus).strip()}"
@@ -87,6 +149,8 @@ class Finding:
             "title": self.title,
             "mainline": self.mainline.value,
             "severity": self.severity.value,
+            "confidence": self.confidence.value,
+            "cwe": list(self.cwe),
             "status": self.status.value,
             "file": self.file,
             "line": self.line,
@@ -314,8 +378,11 @@ _REQ = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*([<>=!~].*)?$")
 
 def parse_requirements(root: Path) -> list[Dependency]:
     out: list[Dependency] = []
-    for name in ("requirements.txt", "requirements-dev.txt"):
-        text = safe_read(root, root / name)
+    # `requirements-build.txt`, `requirements-prod.txt` … all declare dependencies;
+    # reading only two names made a Pillow import look undeclared.
+    for req in sorted(root.glob("requirements*.txt")):
+        name = req.name
+        text = safe_read(root, req)
         if not text:
             continue
         for i, raw in enumerate(text.splitlines(), 1):
@@ -392,7 +459,7 @@ _HTTP = {"get", "post", "put", "patch", "delete", "head", "options"}
 def _dep_names(node: ast.AST) -> list[str]:
     """Names referenced inside Depends(...) in a decorator or default value."""
     names: list[str] = []
-    for sub in ast.walk(node):
+    for sub in walk_nodes(node):
         if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "Depends":
             for arg in sub.args[:1]:
                 names.append(ast.unparse(arg))
@@ -435,7 +502,7 @@ def _const_str(node: ast.AST | None) -> str:
 def _router_prefixes(tree: ast.Module) -> dict[str, str]:
     """`router = APIRouter(prefix="/v1")` → {"router": "/v1"}."""
     out: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
             continue
         ctor = getattr(node.value.func, "id", None) or getattr(node.value.func, "attr", None)
@@ -454,7 +521,7 @@ def _router_prefixes(tree: ast.Module) -> dict[str, str]:
 def _includes(tree: ast.Module) -> list[tuple[str, str, str]]:
     """`app.include_router(router, prefix="/api")` → ("app", "router", "/api")."""
     out: list[tuple[str, str, str]] = []
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         if node.func.attr != "include_router" or not node.args:
@@ -477,7 +544,7 @@ def _includes_detail(tree: ast.Module) -> list[tuple[str, str, str]]:
     imported module, and its `router` is defined in that module's file.
     """
     out: list[tuple[str, str, str]] = []
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         if node.func.attr != "include_router" or not node.args:
@@ -494,7 +561,7 @@ def _includes_detail(tree: ast.Module) -> list[tuple[str, str, str]]:
 def _import_map(tree: ast.Module) -> dict[str, str]:
     """Local name -> the dotted module it came from."""
     out: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
@@ -598,7 +665,7 @@ def _router_deps(tree: ast.Module) -> dict[str, list[str]]:
     that app inherits the dependency, so it is not unauthenticated.
     """
     out: dict[str, list[str]] = {}
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         # `app: FastAPI = FastAPI(...)` is an AnnAssign, not an Assign.
         if isinstance(node, ast.Assign):
             value, targets = node.value, node.targets
@@ -625,7 +692,7 @@ def _router_deps(tree: ast.Module) -> dict[str, list[str]]:
 def extract_routes(text: str, tree: ast.Module, relpath: str, router_deps: dict[str, list[str]],
                    prefixes: dict[str, str] | None = None) -> list[Route]:
     routes: list[Route] = []
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for dec in node.decorator_list:

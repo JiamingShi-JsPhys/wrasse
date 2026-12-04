@@ -35,6 +35,7 @@ def _finding(rule_id: str, index: ProjectIndex, path: str, line: int, lang: str,
         prompt=meta["prompt"].replace("{{file}}", path).replace("{{line}}", str(line))
                               .replace("{{snippet}}", snippet.strip()),
         evidence=[Evidence(kind, path, line, snippet.strip())],
+        confidence=rule.confidence, cwe=rule.cwe,
     ).finalize()
 
 

@@ -6,7 +6,7 @@ Deterministic rules, no model, no network by default, no API key.
 
 **English** · [简体中文](README_zh.md)
 
-**Version:** 1.0.1 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
+**Version:** 1.1.0b0 · **License:** MIT · **Python:** 3.11+ · **Dependencies:** none
 
 ---
 
@@ -20,7 +20,7 @@ It answers two questions.
 
 Every finding carries the file, the line, the source text and the reason. The red line is what you have; the green line is what to put there. Where a correct generic replacement cannot be proven, the green line says so and does not invent one: a wrong patch makes the problem look fixed.
 
-62 rules. 268 tests. Nothing calls a model.
+62 rules. 294 tests. Nothing calls a model.
 
 ## What a finding looks like
 
@@ -148,6 +148,9 @@ Every item below has a test.
 - A credential is masked before any renderer sees it: terminal, JSON, SARIF, HTML, state file.
 - It reads only regular files inside the project, and writes only `.wrasse/` inside it.
 - Offline by default. `--online` is the only thing that leaves the machine, and it says so when it does.
+- A cached scan returns exactly what a cold scan returns; only per-file L1 results are cached and structural rules always re-run.
+- A suppressed finding keeps a non-empty reason; an entry without one is ignored, and the count is still reported.
+- A SARIF `fixes` replacement is emitted only for a `verified` one-line fix; templates and manual notes never become patches.
 
 ## Limits
 
@@ -156,11 +159,14 @@ Every item below has a test.
 - Python and FastAPI in depth. Java: two line-level rules built in, three more with `wrasse[java]`. `include_router` prefixes and app-level dependencies are inherited across files when the mount is static.
 - A file over 2 MB is not read: it is named in the warning, the result is marked
   incomplete and the command exits `4`. A scan also stops at 20,000 files or 256 MB
-  (exit `4`). No incremental scan yet.
+  (exit `4`). Line-level results are cached in `.wrasse/cache.json` and reused for
+  unchanged files; structural rules always run on the full index. `--no-cache`
+  disables it, `wrasse cache stats | clear` manages it.
 - XSS is covered for templates (`|safe`), DOM sinks (`innerHTML`) and HTML responses; a
   custom renderer is not. An escaper is judged by the function, not by whether the value
   lands in a text node or an attribute.
-- Data flow crosses one function boundary; a second helper in between is not followed.
+- Data flow follows at most two function boundaries; a third helper in between is not
+  followed, and a chain longer than that is left to review.
 - SSRF is judged where the URL is built. A request that is allowed and then redirects
   somewhere else is not followed.
 - MCP runtime poisoning is not covered.
@@ -172,6 +178,8 @@ Every item below has a test.
 - **[docs/reading.html](docs/reading.html)**: how to read a report, every number and symbol
 - **[docs/rules.html](docs/rules.html)**: every rule with its reason and replacement
 - [docs/architecture.md](docs/architecture.md): layers, data model, command surface
+- [docs/benchmark.md](docs/benchmark.md): real-project scan times and a finding-by-finding precision review
+- [integrations/](integrations/): GitHub Actions and pre-commit templates
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to add a rule, and what a fix must prove
 - [SECURITY.md](SECURITY.md): how to report a problem in wrasse itself
 
@@ -181,7 +189,7 @@ Every item below has a test.
 python -m unittest discover -s tests
 ```
 
-268 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
+294 tests, no network. `tests/corpus/vulnerable/` holds 53 planted rule/file pairs (62 findings) that must all be found; `tests/corpus/secure/` holds 16 samples that look wrong and are not.
 
 ## License
 

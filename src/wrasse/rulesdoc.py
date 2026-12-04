@@ -35,6 +35,8 @@ def _rule_row(rule, lang: str) -> dict:
         "status": ("待确认" if lang == "zh" else "needs_review") if rule.status.value == "needs_review"
                   else ("已确认" if lang == "zh" else "confirmed"),
         "raw_status": rule.status.value,
+        "confidence": rule.confidence.value,
+        "cwe": ", ".join(rule.cwe) or "—",
         "mainline_label": ("隐私" if rule.mainline.value == "privacy" else "AI 的坑") if lang == "zh"
                           else rule.mainline.value,
         "title": meta["title"],
@@ -83,7 +85,8 @@ def render_md(lang: str) -> str:
         for row in rows:
             lines.append(f"### `{row['id']}` — {row['title']}")
             lines.append("")
-            lines.append(f"**{row['severity']}** · {row['status']} · {row['mainline_label']}")
+            lines.append(f"**{row['severity']}** · {row['status']} · {row['mainline_label']}"
+                         f" · confidence {row['confidence']} · {row['cwe']}")
             lines.append("")
             lines.append(row["why"])
             lines.append("")
@@ -116,6 +119,7 @@ def render_html(lang: str) -> str:
     <pre><span class="mk del-mk">-</span><span class="ln">   1</span>  <span class="del"> {_html.escape(row['minus'])}</span>
 <span class="mk add-mk">+</span><span class="ln">   1</span>  <span class="add"> {_html.escape(row['plus'])}</span></pre>
     <div class="note"><span class="bar">│</span> <span class="dim">why</span>  <span class="why">{_html.escape(row['why'])}</span></div>
+    <div class="note"><span class="bar">│</span> <span class="dim">cwe</span>  <span class="why">{_html.escape(row['cwe'])} · confidence {_html.escape(row['confidence'])}</span></div>
     <div class="note"><span class="bar">└</span> <span class="dim">→</span>    wrasse rules show {_html.escape(row['id'])}</div>
   </section>""")
     return f"""<!doctype html><html lang="{lang}"><meta charset="utf-8">

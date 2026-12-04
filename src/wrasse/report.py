@@ -244,13 +244,15 @@ def _context(index, f: Finding, span: int = 2):
 
 
 def render_json(findings: list[Finding], *, files: int, elapsed: float, mode: str,
-                unknown: list[str], skipped: tuple[str, ...] = (), complete: bool = True) -> str:
+                unknown: list[str], skipped: tuple[str, ...] = (), complete: bool = True,
+                suppressed: int = 0) -> str:
     payload = {
         "tool": "wrasse", "version": __version__, "mode": mode,
         # A consumer that only reads JSON still has to know the scan was partial.
         "scan": {"complete": complete, "skipped": list(skipped)[:64]},
         "summary": {
             "files": files, "elapsed_ms": round(elapsed * 1000, 1), "findings": len(findings),
+            "suppressed": suppressed,
             "by_severity": {s.value: sum(1 for f in findings if f.severity == s) for s in Severity},
             "unknown": unknown,
         },
@@ -259,21 +261,61 @@ def render_json(findings: list[Finding], *, files: int, elapsed: float, mode: st
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
+def _sarif_fix(f: Finding) -> dict | None:
+    """A replacement only where the tool can name one line for one line.
+
+    `template` and `manual` fixes are advice, not patches; putting them in SARIF
+    would invite a code-scanning UI to apply a line it was never verified for.
+    """
+    if f.fix_kind != "verified" or len(f.minus) != 1 or len(f.plus) != 1:
+        return None
+    replacement = f.plus[0]
+    if not replacement.strip() or replacement.lstrip().startswith("#"):
+        return None
+    return {
+        "description": {"text": "Replace this line with the suggested fix"},
+        "artifactChanges": [{
+            "artifactLocation": {"uri": f.file},
+            "replacements": [{
+                "deletedRegion": {"startLine": f.line, "startColumn": 1},
+                "insertedContent": {"text": replacement},
+            }],
+        }],
+    }
+
+
 def render_sarif(findings: list[Finding], *, tool_version: str = __version__,
                  skipped: tuple[str, ...] = (), complete: bool = True) -> str:
-    rules = {}
+    rules: dict[str, dict] = {}
+    rule_index: dict[str, int] = {}
     for f in findings:
-        rules.setdefault(f.rule, {"id": f.rule, "name": f.title,
-                                  "defaultConfiguration": {"level": _sarif_level(f.severity)}})
-    results = [{
-        "ruleId": f.rule,
-        "level": _sarif_level(f.severity),
-        "message": {"text": f"{f.title}. {f.why}"},
-        "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.file},
-                                            "region": {"startLine": f.line, "startColumn": f.column}}}],
-        "properties": {"status": f.status.value, "mainline": f.mainline.value,
-                       "fix_kind": f.fix_kind},
-    } for f in findings]
+        if f.rule in rules:
+            continue
+        rule_index[f.rule] = len(rules)
+        rules[f.rule] = {
+            "id": f.rule, "name": f.title,
+            "defaultConfiguration": {"level": _sarif_level(f.severity)},
+            "properties": {"cwe": list(f.cwe), "confidence": f.confidence.value,
+                           "mainline": f.mainline.value},
+        }
+    results = []
+    for f in findings:
+        result = {
+            "ruleId": f.rule,
+            "ruleIndex": rule_index[f.rule],
+            "level": _sarif_level(f.severity),
+            "message": {"text": f"{f.title}. {f.why}"},
+            "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.file},
+                                                "region": {"startLine": f.line, "startColumn": f.column}}}],
+            "partialFingerprints": {"wrasseFindingId": f.id},
+            "properties": {"status": f.status.value, "mainline": f.mainline.value,
+                           "confidence": f.confidence.value, "cwe": list(f.cwe),
+                           "fix_kind": f.fix_kind},
+        }
+        fix = _sarif_fix(f)
+        if fix is not None:
+            result["fixes"] = [fix]
+        results.append(result)
     invocation: dict = {"executionSuccessful": complete}
     if skipped:
         names = ", ".join(skipped[:10])

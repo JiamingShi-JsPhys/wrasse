@@ -1,0 +1,31 @@
+# Copy to .github/workflows/wrasse.yml
+#
+# Runs on every pull request, uploads SARIF so findings appear inline, and fails
+# the job only when a confirmed finding reaches `high`. `needs_review` findings
+# are reported, never used as a gate.
+name: wrasse
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install wrasse
+      - name: Audit changed lines
+        run: wrasse audit . --diff "origin/${{ github.base_ref }}" --format sarif -o wrasse.sarif --fail-on high
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: wrasse.sarif

@@ -14,12 +14,14 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import cache as cache_mod
 from . import deps as deps_mod
+from . import suppress as suppress_mod
 from . import history as history_mod
 from . import java as java_mod
 from . import facts, structure, term
-from .core import (SEVERITY_RANK, Evidence, Finding, Mainline, ProjectIndex, Severity, Status,
-                   build_index, mask_text, read_text, safe_read)
+from .core import (SEVERITY_RANK, Confidence, Evidence, Finding, Mainline, ProjectIndex, Severity,
+                   Status, build_index, mask_text, read_text, safe_read)
 from .report import (C, _marks, clean, display_command, render_html, render_json, render_sarif,
                      render_text, term_width)
 from .rules import RULES
@@ -42,9 +44,9 @@ PRIORITY = {
 
 
 def run_audit(path: Path, *, mode: str = "standard", focus: str = "all", offline: bool = True,
-              include_tests: bool = False, lang: str = "en") -> tuple[list[Finding], ProjectIndex, list[str]]:
+              include_tests: bool = False, lang: str = "en", cache=None) -> tuple[list[Finding], ProjectIndex, list[str]]:
     index = build_index(path, include_tests, parse=mode != "quick")
-    findings = facts.scan(index, lang)
+    findings = cache.scan(index, lang) if cache is not None else facts.scan(index, lang)
     unknown: list[str] = []
     if mode != "quick":
         findings += structure.scan(index, lang)
@@ -396,9 +398,13 @@ def cmd_audit(args) -> int:
         root = root.parent
     started = time.perf_counter()
     offline = not args.online
+    scan_cache = None
+    if not getattr(args, "no_cache", False) and not args.no_state:
+        scan_cache = cache_mod.Cache(root, mode=args.mode, focus=args.focus,
+                                     include_tests=args.include_tests, lang=args.lang)
     findings, index, unknown = run_audit(
         root, mode=args.mode, focus=args.focus, offline=offline,
-        include_tests=args.include_tests, lang=args.lang)
+        include_tests=args.include_tests, lang=args.lang, cache=scan_cache)
     if args.history:
         findings = findings + history_mod.scan(root, args.lang)
 
@@ -408,6 +414,14 @@ def cmd_audit(args) -> int:
     ordinals = {f.id: i for i, f in enumerate(full, 1)}
     if not args.no_state:
         save_state(root, full, index, args.mode)
+
+    suppressed = 0
+    suppressions = suppress_mod.load(root)
+    if suppressions:
+        findings, suppressed = suppress_mod.apply(findings, suppressions)
+        if suppressed:
+            print(f"wrasse: {suppressed} finding(s) suppressed by .wrasse/"
+                  f"{suppress_mod.IGNORE_FILE}", file=sys.stderr)
 
     if args.diff:
         ranges = changed_lines(root, args.diff)
@@ -447,7 +461,8 @@ def cmd_audit(args) -> int:
         _write(text, args.output)
     elif args.format == "json":
         _write(render_json(findings, files=len(index.files), elapsed=elapsed, mode=args.mode,
-                           unknown=unknown, skipped=index.skipped, complete=not index.truncated),
+                           unknown=unknown, skipped=index.skipped, complete=not index.truncated,
+                           suppressed=suppressed),
                args.output)
     elif args.format == "sarif":
         _write(render_sarif(findings, skipped=index.skipped, complete=not index.truncated),
@@ -545,12 +560,20 @@ def preflight_scan(root: Path, lang: str) -> list[Finding]:
     return out
 
 
+PREFLIGHT_META = {
+    "agent/mcp-shell-command": (("CWE-78",), Confidence.HIGH),
+    "agent/all-servers-enabled": (("CWE-829",), Confidence.HIGH),
+}
+
+
 def _mk(rule: str, file: str, line: int, snippet: str, why_en: str, why_zh: str, lang: str = "en") -> Finding:
     snippet = mask_text(snippet)
+    cwe, confidence = PREFLIGHT_META.get(rule, ((), Confidence.HIGH))
     return Finding(rule=rule, title="Agent configuration needs review", mainline=Mainline.PRIVACY,
                    severity=Severity.HIGH, status=Status.CONFIRMED, file=file, line=line, column=1,
                    why=(why_zh if lang == "zh" else why_en), minus=[snippet], plus=["# review, then delete or pin the command"],
-                   evidence=[Evidence("config", file, line, snippet)]).finalize()
+                   evidence=[Evidence("config", file, line, snippet)],
+                   confidence=confidence, cwe=cwe).finalize()
 
 
 def cmd_explain(args) -> int:
@@ -736,7 +759,10 @@ def cmd_rules(args) -> int:
             print(f"wrasse: unknown rule {args.id}", file=sys.stderr)
             return 3
         meta = rule.t(args.lang)
-        print(f"{rule.id}  {meta['title']}  [{rule.severity.value} / {rule.status.value} / {rule.mainline.value}]")
+        print(f"{rule.id}  {meta['title']}  [{rule.severity.value} / {rule.status.value} / "
+              f"{rule.confidence.value} / {rule.mainline.value}]")
+        print()
+        print(f"cwe: {', '.join(rule.cwe) if rule.cwe else '—'}")
         print()
         print(meta["why"])
         print()
@@ -750,6 +776,83 @@ def cmd_rules(args) -> int:
     for rule in RULES.values():
         print(f"{rule.id:<34} {rule.severity.value:<8} {rule.status.value:<12} {rule.mainline.value}")
     print(f"\n{len(RULES)} rules")
+    return 0
+
+
+def cmd_suppress(args) -> int:
+    root = Path(args.path).expanduser()
+    if not root.exists():
+        print(f"wrasse: no such path: {root.resolve()}", file=sys.stderr)
+        return 3
+    entries = suppress_mod.load(root)
+    if args.action == "list":
+        if not entries:
+            print("wrasse: no suppressions")
+            return 0
+        for entry in entries:
+            line = f":{entry['line']}" if entry.get("line") else ""
+            print(f"{entry['rule']:<34} {entry['file']}{line}   {entry['reason']}")
+        return 0
+    if not args.id:
+        print("wrasse: suppress add|remove needs a finding id (WR-…)", file=sys.stderr)
+        return 3
+    state = load_state(root) or {}
+    items = state.get("findings") or []
+    finding = next((item for item in items if item.get("id") == args.id), None)
+    if args.action == "add":
+        if finding is None:
+            print(f"wrasse: {args.id} is not in the last scan here — run `wrasse audit .` first",
+                  file=sys.stderr)
+            return 3
+        if not args.reason or not args.reason.strip():
+            # Accepting a finding without saying why is the silent skip this exists to stop.
+            print("wrasse: --reason is required; a suppression without a reason is not accepted",
+                  file=sys.stderr)
+            return 3
+        if any(entry.get("id") == args.id for entry in entries):
+            print(f"wrasse: {args.id} is already suppressed")
+            return 0
+        entries.append({"id": args.id, "rule": finding["rule"], "file": finding["file"],
+                        "line": finding["line"], "reason": args.reason.strip()})
+    else:
+        if finding is not None:
+            entries = [entry for entry in entries
+                       if entry.get("id") != args.id
+                       and not (entry["rule"] == finding["rule"]
+                                and entry["file"] == finding["file"]
+                                and entry.get("line") == finding["line"])]
+        else:
+            entries = [entry for entry in entries if entry.get("id") != args.id]
+    target = _write_inside(root, suppress_mod.IGNORE_FILE,
+                           json.dumps({"suppressions": entries}, ensure_ascii=False, indent=2),
+                           "suppressions")
+    if target is None:
+        return 1
+    print(f"{'suppressed' if args.action == 'add' else 'removed'} {args.id}   ({target})")
+    return 0
+
+
+def cmd_cache(args) -> int:
+    root = Path(args.path).expanduser()
+    if not root.exists():
+        print(f"wrasse: no such path: {root.resolve()}", file=sys.stderr)
+        return 3
+    store = cache_mod.Cache(root, mode="standard", focus="all", include_tests=False, lang="en")
+    if args.action == "clear":
+        if store.clear():
+            print(f"wrasse: cleared {store.path}")
+        else:
+            print(f"wrasse: nothing to clear at {store.path}")
+        return 0
+    info = store.stats()
+    state = "valid" if info["valid"] else f"cold ({info['reason']})"
+    print(f"cache    {info['path']}")
+    print(f"entries  {info['entries']}   {info['bytes']} bytes   {state}")
+    config = info.get("config")
+    if isinstance(config, dict):
+        print(f"written  mode={config.get('mode')} focus={config.get('focus')} "
+              f"lang={config.get('lang')} include_tests={config.get('include_tests')}")
+    print("note     L1 per file is cached; structural rules are always re-run")
     return 0
 
 
@@ -1155,8 +1258,22 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--include-tests", action="store_true")
     a.add_argument("--no-color", action="store_true")
     a.add_argument("--no-state", action="store_true",
-                   help="do not write .wrasse/last.json (scanning someone else's checkout)")
+                   help="do not write .wrasse/ state or cache (scanning someone else's checkout)")
+    a.add_argument("--no-cache", action="store_true",
+                   help="ignore the incremental cache and do not write it")
     a.set_defaults(func=cmd_audit)
+
+    ca = sub.add_parser("cache", help="inspect or clear the incremental scan cache")
+    ca.add_argument("action", choices=("stats", "clear"))
+    ca.add_argument("path", nargs="?", default=".")
+    ca.set_defaults(func=cmd_cache)
+
+    sp = sub.add_parser("suppress", help="accept a finding with a reason")
+    sp.add_argument("action", nargs="?", choices=("list", "add", "remove"), default="list")
+    sp.add_argument("id", nargs="?")
+    sp.add_argument("--reason")
+    sp.add_argument("--path", default=".")
+    sp.set_defaults(func=cmd_suppress)
 
     pf = sub.add_parser("preflight", help="check agent config before opening a repo")
     pf.add_argument("path", nargs="?", default=".")

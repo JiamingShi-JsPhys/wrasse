@@ -6,7 +6,7 @@
 
 [English](README.md) · **简体中文**
 
-**版本：** 1.0.1 · **许可：** MIT · **Python：** 3.11+ · **依赖：** 无
+**版本：** 1.1.0b0 · **许可：** MIT · **Python：** 3.11+ · **依赖：** 无
 
 ---
 
@@ -20,7 +20,7 @@
 
 每条 finding 带文件、行号、源码原文和原因。红行是现有代码，绿行是替换写法。一条通用修复如果无法证明正确，绿行直接说明，不给出猜测的版本：错补丁一旦被采纳，问题看起来就解决了。
 
-62 条规则，268 个测试，没有一处调用模型。
+62 条规则，294 个测试，没有一处调用模型。
 
 ## 一条 finding 长什么样
 
@@ -147,15 +147,18 @@ wrasse preflight .
 - 密钥在交给任何渲染器之前脱敏：终端、JSON、SARIF、HTML、状态文件都一样。
 - 只读项目内的普通文件，只写项目内的 `.wrasse/`。
 - 默认离线。`--online` 是唯一会让数据离开本机的东西，运行时它会说明查了哪些包。
+- 缓存扫描与冷扫描结果完全一致；只缓存每文件的 L1 结果，结构性规则每次都重跑。
+- 被抑制的 finding 必须带非空理由；空理由条目会被忽略，且抑制数量仍会报告。
+- 只有 `verified` 的单行修复才会生成 SARIF `fixes`；模板和人工提示不会变成补丁。
 
 ## 边界
 
 - 授权分析是结构性的：能抓"完全没写"和"只对一个角色写了"，跨服务的业务规则一律 `needs_review`。
 - 绿行前有标记：`+` 是已验证的替换，`~` 是模板（按你的变量名和导入改），`!` 表示没有自动修复。`~` 行粘贴前先读一遍。
 - Python / FastAPI 做深；Java 内置两条按行判断的规则，装 `wrasse[java]` 后多三条。`include_router` 的前缀与应用级依赖在静态挂载时跨文件继承。
-- 单个文件超过 2 MB 不会被扫描：会点名、标记结果不完整并返回退出码 `4`。整体上限 2 万文件 / 256 MB，超出同样是 `4`。暂时没有增量扫描。
+- 单个文件超过 2 MB 不会被扫描：会点名、标记结果不完整并返回退出码 `4`。整体上限 2 万文件 / 256 MB，超出同样是 `4`。行级结果缓存在 `.wrasse/cache.json`，没改动的文件直接复用；结构性规则每次都在完整索引上重跑。`--no-cache` 关闭缓存，`wrasse cache stats | clear` 管理缓存。
 - XSS 覆盖模板 `|safe`、DOM 的 `innerHTML`、HTML 响应三种；自定义渲染器不覆盖，也不区分转义结果落在文本节点还是属性里。
-- 数据流只跨一层函数，中间再套一层 helper 不追。
+- 数据流最多跨两层函数，第三层 helper 不追；更长的链路留给人工判断。
 - SSRF 只看 URL 是怎么拼出来的；请求发出后跳转到别处不追踪。
 - 不覆盖 MCP 运行时投毒。
 
@@ -166,6 +169,7 @@ wrasse preflight .
 - **[docs/reading.html](docs/reading.html)**：怎么看报告，每个数字、每个符号
 - **[docs/rules_zh.html](docs/rules_zh.html)**：每条规则的原因与替换写法（中文）
 - [docs/architecture.md](docs/architecture.md)：分层、数据模型、命令面
+- [docs/benchmark.md](docs/benchmark.md)：真实项目扫描耗时与逐条误报复核
 - [CONTRIBUTING.md](CONTRIBUTING.md)：怎么加一条规则，以及一条修复必须证明什么
 - [SECURITY.md](SECURITY.md)：wrasse 自身的安全问题怎么报
 
@@ -175,7 +179,7 @@ wrasse preflight .
 python -m unittest discover -s tests
 ```
 
-268 个测试，全程离线。`tests/corpus/vulnerable/` 里 53 组埋点（62 条 finding）必须全部找到；`tests/corpus/secure/` 里 16 个"看着有问题其实没问题"的样本必须保持干净。
+294 个测试，全程离线。`tests/corpus/vulnerable/` 里 53 组埋点（62 条 finding）必须全部找到；`tests/corpus/secure/` 里 16 个"看着有问题其实没问题"的样本必须保持干净。
 
 ## 许可
 

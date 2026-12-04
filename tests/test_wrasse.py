@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -14,7 +15,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from wrasse import deps, facts, structure  # noqa: E402
 from wrasse.cli import run_audit  # noqa: E402
-from wrasse.core import Severity, Status, build_index, iter_files  # noqa: E402
+from wrasse.core import (Confidence, Finding, Mainline, Severity, Status,  # noqa: E402
+                         build_index, iter_files, mask_text, safe_read)
 from wrasse.report import render_html, render_json, render_sarif, render_text  # noqa: E402
 
 
@@ -820,7 +822,12 @@ class PackagingTests(unittest.TestCase):
 
     def test_version_matches_code(self):
         from wrasse import __version__
-        self.assertEqual(self.project["version"], __version__)
+        if "version" in self.project:
+            self.assertEqual(self.project["version"], __version__)
+        else:
+            self.assertEqual(self.project.get("dynamic"), ["version"])
+            self.assertEqual(self.meta["tool"]["setuptools"]["dynamic"]["version"],
+                             {"attr": "wrasse.__version__"})
 
     def test_no_runtime_dependencies(self):
         self.assertEqual(self.project.get("dependencies", []), [])
@@ -831,6 +838,15 @@ class PackagingTests(unittest.TestCase):
     def test_license_file_present(self):
         self.assertTrue((ROOT / "LICENSE").exists())
         self.assertIn("MIT", (ROOT / "LICENSE").read_text(encoding="utf-8"))
+
+    def test_integration_templates_exist(self):
+        actions = (ROOT / "integrations" / "github-actions" / "wrasse.yml").read_text(encoding="utf-8")
+        precommit = (ROOT / "integrations" / "pre-commit" / ".pre-commit-config.yaml").read_text(
+            encoding="utf-8")
+        self.assertIn("wrasse audit", actions)
+        self.assertIn("upload-sarif", actions)
+        self.assertIn("--fail-on high", precommit)
+        self.assertIn("--no-state", precommit)
 
     def test_required_docs_present(self):
         for name in ("README.md", "README_zh.md", "AGENTS.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md"):
@@ -3517,6 +3533,384 @@ class ReviewRoundTwentyFourTests(ProjectCase):
         self.assertNotIn("authz/query-without-owner", self._rules("idor_exit_false.py"))
 
 
+class MaskingChannelTests(ProjectCase):
+    """A credential must not reach any renderer, not just the terminal."""
+
+    files = {
+        "db.py": (
+            'DB_PASSWORD = "postgresql://alice:hunter2@db.internal/app"\n'
+            'CACHE_SECRET = "redis://:s3cr3tPassw0rd@cache:6379/0"\n'
+            'JDBC_PASSWORD = "jdbc:postgresql://db/app?user=alice&password=letmein99"\n'
+            'MONGO_SECRET = "mongodb+srv://u:p%40ssw0rd@cluster/db"\n'
+        ),
+    }
+
+    def test_no_raw_credential_in_any_renderer(self):
+        found, index, _ = self.audit()
+        self.assertGreaterEqual(len(found), 4)
+        blob = "\n".join((
+            render_text(found, index, color=False, context=0, files=2),
+            render_json(found, files=2, elapsed=0.0, mode="standard", unknown=[]),
+            render_sarif(found),
+            render_html(found, root=self.root, lang="en"),
+        ))
+        for raw in ("hunter2", "s3cr3tPassw0rd", "letmein99", "p%40ssw0rd"):
+            self.assertNotIn(raw, blob, f"raw credential leaked: {raw[:4]}…")
+
+
+class MaskTextTests(unittest.TestCase):
+    """Connection strings mask at the source, whichever rule emitted them."""
+
+    def test_connection_string_shapes(self):
+        cases = (
+            ("postgresql://alice:hunter2@db/app", "hunter2"),
+            ("redis://:s3cr3tPassw0rd@cache:6379/0", "s3cr3tPassw0rd"),
+            ("jdbc:postgresql://db/app?user=alice&password=letmein99", "letmein99"),
+            ("jdbc:oracle:thin:scott/tiger@//host/db", "tiger"),
+            ("mongodb+srv://u:p%40ssw0rd@cluster/db", "p%40ssw0rd"),
+        )
+        for text, secret in cases:
+            self.assertNotIn(secret, mask_text(text), text)
+
+
+class InterprocDepthTests(ProjectCase):
+    """A request value that reaches a sink through two helpers is still reported."""
+
+    files = {
+        "api.py": (
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/fetch')\n"
+            "async def handler(request):\n"
+            "    url = request.query_params['url']\n"
+            "    return await first_hop(url)\n"
+        ),
+        "service.py": (
+            "import httpx\n\n"
+            "async def first_hop(value):\n"
+            "    return await second_hop(value)\n\n"
+            "async def second_hop(value):\n"
+            "    return httpx.get(value)\n"
+        ),
+    }
+
+    def test_two_hops_reach_the_sink(self):
+        found, _, _ = self.audit()
+        ssrf = [f for f in found if f.rule == "code/ssrf"]
+        self.assertTrue(ssrf, "two-hop SSRF was not reported")
+        self.assertEqual(ssrf[0].file, "api.py")
+        chain = ssrf[0].evidence[0].snippet
+        self.assertIn("first_hop -> second_hop", chain)
+
+
+class InterprocDepthLimitTests(ProjectCase):
+    files = {
+        "api.py": (
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/fetch')\n"
+            "async def handler(request):\n"
+            "    url = request.query_params['url']\n"
+            "    return await first_hop(url)\n"
+        ),
+        "service.py": (
+            "import httpx\n\n"
+            "async def first_hop(value):\n"
+            "    return await second_hop(value)\n\n"
+            "async def second_hop(value):\n"
+            "    return await third_hop(value)\n\n"
+            "async def third_hop(value):\n"
+            "    return httpx.get(value)\n"
+        ),
+    }
+
+    def test_three_hops_are_not_followed(self):
+        found, _, _ = self.audit()
+        self.assertEqual([f for f in found if f.rule == "code/ssrf"], [])
+
+
+class IncrementalCacheTests(ProjectCase):
+    """A cached scan must return exactly what a cold scan returns."""
+
+    files = {
+        "app.py": (
+            "from fastapi import APIRouter\n"
+            "router = APIRouter()\n\n"
+            "@router.get('/x')\n"
+            "async def x(request):\n"
+            "    return db.get(1)\n"
+            'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n'
+        ),
+    }
+
+    def cache(self, **overrides):
+        from wrasse.cache import Cache
+        options = {"mode": "standard", "focus": "all", "include_tests": False, "lang": "en"}
+        options.update(overrides)
+        return Cache(self.root, **options)
+
+    def warm(self, **overrides):
+        return run_audit(self.root, offline=True, cache=self.cache(**overrides))
+
+    def test_warm_scan_matches_cold(self):
+        cold, _, _ = run_audit(self.root, offline=True)
+        first, _, _ = self.warm()
+        self.assertTrue((self.root / ".wrasse" / "cache.json").exists())
+        second, _, _ = self.warm()
+        self.assertEqual([f.to_dict() for f in cold], [f.to_dict() for f in first])
+        self.assertEqual([f.to_dict() for f in cold], [f.to_dict() for f in second])
+
+    def test_a_changed_file_is_rescanned(self):
+        self.warm()
+        (self.root / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+        found, _, _ = self.warm()
+        self.assertEqual(found, [])
+
+    def test_a_corrupt_cache_falls_back_to_a_full_scan(self):
+        cold, _, _ = run_audit(self.root, offline=True)
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        (state / "cache.json").write_text("{not json", encoding="utf-8")
+        warm, _, _ = self.warm()
+        self.assertEqual([f.to_dict() for f in cold], [f.to_dict() for f in warm])
+
+    def test_a_different_config_is_a_miss(self):
+        self.warm()
+        self.assertFalse(self.cache(mode="quick").load())
+
+
+class FileBoundaryTests(ProjectCase):
+    """A link out of the project is a hole in the result, not a file to read."""
+
+    files = {"app.py": 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n'}
+
+    def test_a_symlinked_file_is_skipped_and_reported(self):
+        target = self.root / "target.py"
+        target.write_text("SECRET = 'x'\n", encoding="utf-8")
+        link = self.root / "link.py"
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks need privileges on this platform")
+        index = build_index(self.root, parse=False)
+        self.assertNotIn("link.py", index.files)
+        self.assertIn("link.py", index.skipped)
+        self.assertTrue(index.truncated)
+
+    def test_safe_read_refuses_a_path_outside_the_project(self):
+        outside = Path(tempfile.mkdtemp()) / "outside.py"
+        outside.write_text("SECRET = 'x'\n", encoding="utf-8")
+        self.assertEqual(safe_read(self.root, outside), "")
+        self.assertEqual(safe_read(self.root, self.root / "app.py"), 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n')
+
+
+class FixKindTests(unittest.TestCase):
+    def test_every_finding_has_a_known_fix_kind(self):
+        found, _, _ = run_audit(CORPUS / "vulnerable", offline=True)
+        self.assertTrue(found)
+        for finding in found:
+            self.assertIn(finding.fix_kind, {"verified", "template", "manual"}, finding.rule)
+            if finding.fix_kind == "verified":
+                self.assertTrue(finding.plus and finding.minus, finding.rule)
+                self.assertNotIn("manual review required", finding.plus[0], finding.rule)
+
+
+class SuppressionTests(ProjectCase):
+    """A finding can be accepted on purpose; it cannot disappear without a reason."""
+
+    files = {"app.py": 'API_KEY = "AKIAABCDEFGHIJKLMNOP"\n'}
+
+    def test_a_reason_is_required_and_matching_filters(self):
+        from wrasse import suppress
+        state = self.root / ".wrasse"
+        state.mkdir(exist_ok=True)
+        (state / "ignore.json").write_text(json.dumps({"suppressions": [
+            {"rule": "secret/provider-key", "file": "app.py", "reason": "   "},
+            {"rule": "secret/provider-key", "file": "app.py", "reason": "fixture"},
+            {"rule": "secret/provider-key", "file": "other.py", "reason": "wrong file"},
+        ]}), encoding="utf-8")
+        entries = suppress.load(self.root)
+        self.assertEqual(len(entries), 2)
+        found, _, _ = run_audit(self.root, offline=True)
+        kept, count = suppress.apply(found, entries)
+        self.assertEqual(count, len(found))
+        self.assertEqual(kept, [])
+
+    def test_cli_add_list_remove(self):
+        import contextlib
+        import io
+        from wrasse.cli import main
+
+        def cli(*argv):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                return main(list(argv)), out.getvalue()
+
+        code, _ = cli("audit", str(self.root), "--offline", "--no-color")
+        self.assertEqual(code, 2)
+        state = json.loads((self.root / ".wrasse" / "last.json").read_text(encoding="utf-8"))
+        finding_id = state["findings"][0]["id"]
+        code, _ = cli("suppress", "add", finding_id, "--reason", "accepted fixture",
+                      "--path", str(self.root))
+        self.assertEqual(code, 0)
+        code, out = cli("suppress", "list", "--path", str(self.root))
+        self.assertIn("accepted fixture", out)
+        code, out = cli("audit", str(self.root), "--offline", "--no-color", "--format", "json")
+        self.assertEqual(json.loads(out)["summary"]["suppressed"], 1)
+        code, _ = cli("audit", str(self.root), "--offline", "--no-color")
+        self.assertEqual(code, 0)
+        code, _ = cli("suppress", "remove", finding_id, "--path", str(self.root))
+        self.assertEqual(code, 0)
+
+
+class PathSinkPrecisionTests(ProjectCase):
+    """The path in `path.write_text(...)` is the receiver, not the content."""
+
+    files = {
+        "ingest.py": (
+            "import os\n"
+            "def safe(root, title):\n"
+            "    directory = root / 'out'\n"
+            "    slug = slugify(title)\n"
+            "    base = directory / slug\n"
+            "    md = base.with_suffix('.md')\n"
+            "    md.write_text('title: ' + title)\n"
+            "def unsafe(root, file):\n"
+            "    path = os.path.join(root, file.filename)\n"
+            "    path.write_text('x')\n"
+        ),
+    }
+
+    def test_content_is_not_the_path(self):
+        found, _, _ = self.audit()
+        flagged = {f.line for f in found if f.rule == "upload/path-from-filename"}
+        self.assertNotIn(7, flagged)
+        self.assertIn(10, flagged)
+
+
+class EntropyPrecisionTests(ProjectCase):
+    """A character alphabet has high entropy and is still not a credential."""
+
+    files = {
+        "poison.py": (
+            '_TOKEN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"\n'
+        ),
+    }
+
+    def test_a_character_alphabet_is_not_a_secret(self):
+        found, _, _ = self.audit()
+        self.assertEqual([f for f in found if f.rule.startswith("secret/")], [])
+
+
+class ManifestPrecisionTests(ProjectCase):
+    """Every requirements*.txt in a folder declares dependencies, not just two names."""
+
+    files = {
+        "requirements.txt": "requests==2.34.2\n",
+        "requirements-build.txt": "pillow==13.0.0\n",
+        "make_icon.py": "from PIL import Image\n",
+    }
+
+    def test_build_requirements_are_read(self):
+        found, _, _ = self.audit()
+        self.assertEqual([f for f in found if f.rule == "deps/undeclared-import"], [])
+
+
+class ManifestHintTests(ProjectCase):
+    """The finding should name the manifest that actually applies to the import."""
+
+    files = {
+        "requirements.txt": "requests==2.34.2\n",
+        "pkg/requirements.txt": "requests==2.34.2\n",
+        "pkg/use.py": "import pint\n",
+    }
+
+    def test_python_message_names_the_nearest_manifest(self):
+        found, _, _ = self.audit()
+        missing = [f for f in found if f.rule == "deps/undeclared-import"]
+        self.assertEqual(len(missing), 1)
+        self.assertIn("pkg/requirements.txt", missing[0].plus[0])
+
+
+class JsManifestHintTests(ProjectCase):
+    files = {
+        "package.json": '{"name": "app", "dependencies": {"react": "18"}}',
+        "web/package.json": '{"name": "web", "dependencies": {"react": "18"}}',
+        "web/app.ts": "import pad from 'left-pad';\n",
+    }
+
+    def test_js_message_names_the_nearest_package(self):
+        found, _, _ = self.audit()
+        missing = [f for f in found if f.rule == "deps/undeclared-import"]
+        self.assertEqual(len(missing), 1)
+        self.assertIn("web/package.json", missing[0].plus[0])
+
+
+class RuleMetadataTests(unittest.TestCase):
+    """Severity is impact; confidence is certainty. Every rule needs a CWE."""
+
+    def test_every_rule_has_a_cwe(self):
+        from wrasse.rules import RULES
+        for rule in RULES.values():
+            self.assertTrue(rule.cwe, f"{rule.id} has no CWE")
+            self.assertRegex(rule.cwe[0], r"^CWE-\d+$", rule.id)
+
+    def test_confidence_is_not_severity(self):
+        from wrasse.rules import RULES
+        levels = {rule.confidence.value for rule in RULES.values()}
+        self.assertLessEqual(levels, {"high", "medium", "low"})
+        self.assertIn("high", levels)
+        self.assertIn("medium", levels)
+
+    def test_json_carries_confidence_and_cwe(self):
+        found, index, _ = run_audit(CORPUS / "vulnerable", offline=True)
+        data = json.loads(render_json(found, files=1, elapsed=0.0, mode="standard", unknown=[]))
+        first = data["findings"][0]
+        self.assertIn(first["confidence"], ("high", "medium", "low"))
+        self.assertTrue(first["cwe"])
+
+
+class SarifTests(unittest.TestCase):
+    def _finding(self, fix_kind: str) -> Finding:
+        return Finding(
+            rule="code/sql-string-built", title="SQL built from a value", mainline=Mainline.AI,
+            severity=Severity.HIGH, status=Status.CONFIRMED, file="app/db.py", line=7, column=1,
+            why="the query is assembled from a value", minus=["q = 'select * from t where id=' + uid"],
+            plus=["q = 'select * from t where id = %s'"], evidence=[], fix_kind=fix_kind,
+            confidence=Confidence.HIGH, cwe=("CWE-89",)).finalize()
+
+    def test_fingerprint_is_the_stable_id(self):
+        found = self._finding("verified")
+        result = json.loads(render_sarif([found]))["runs"][0]["results"][0]
+        self.assertEqual(result["partialFingerprints"]["wrasseFindingId"], found.id)
+        self.assertEqual(result["properties"]["cwe"], ["CWE-89"])
+        self.assertEqual(result["properties"]["confidence"], "high")
+
+    def test_only_verified_fixes_become_replacements(self):
+        verified, template = self._finding("verified"), self._finding("template")
+        results = json.loads(render_sarif([verified, template]))["runs"][0]["results"]
+        self.assertIn("fixes", results[0])
+        self.assertEqual(
+            results[0]["fixes"][0]["artifactChanges"][0]["replacements"][0]["insertedContent"]["text"],
+            "q = 'select * from t where id = %s'")
+        self.assertNotIn("fixes", results[1])
+
+    def test_sarif_2_1_shape(self):
+        found, _, _ = run_audit(CORPUS / "vulnerable", offline=True)
+        doc = json.loads(render_sarif(found))
+        self.assertEqual(doc["version"], "2.1.0")
+        self.assertEqual(doc["$schema"], "https://json.schemastore.org/sarif-2.1.0.json")
+        run = doc["runs"][0]
+        self.assertEqual(run["tool"]["driver"]["name"], "wrasse")
+        self.assertTrue(run["invocations"][0]["executionSuccessful"])
+        rule_ids = {rule["id"] for rule in run["tool"]["driver"]["rules"]}
+        for result in run["results"]:
+            self.assertIn(result["ruleId"], rule_ids)
+            self.assertIn("ruleIndex", result)
+            self.assertTrue(result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"])
+            self.assertIn("wrasseFindingId", result["partialFingerprints"])
+
+
 class DocumentedCountsTests(unittest.TestCase):
     """A number in the docs that drifts from the tree is a review finding every time."""
 
@@ -3543,6 +3937,27 @@ class DocumentedCountsTests(unittest.TestCase):
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn(f"{pairs} planted rule/file pairs", agents)
         self.assertIn(f"{samples} secure samples", agents)
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        self.assertIn(f"{actual} tests", contributing)
+
+
+class VersionConsistencyTests(unittest.TestCase):
+    """One version string, or the release is wrong in at least one file."""
+
+    def test_the_version_has_one_source(self):
+        from wrasse import __version__
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+(?:b\d+)?$")
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('dynamic = ["version"]', pyproject)
+        self.assertIn('version = { attr = "wrasse.__version__" }', pyproject)
+        self.assertNotRegex(pyproject, r'(?m)^version\s*=\s*"')
+        npm = json.loads((ROOT / "npm" / "package.json").read_text(encoding="utf-8"))
+        npm_version = npm["version"].replace("-beta.", "b")   # PEP 440 vs semver
+        self.assertEqual(npm_version, __version__)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"**Version:** {__version__}", readme)
+        zh = (ROOT / "README_zh.md").read_text(encoding="utf-8")
+        self.assertIn(f"**版本：** {__version__}", zh)
 
 
 class BoundaryTests(unittest.TestCase):

@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from .core import (INSTRUCTION_NAMES, Evidence, Finding, ProjectIndex, Status, line_at,
-                   mask_text, safe_read)
+                   mask_text, safe_read, walk_nodes)
 from .rules import RULES
 
 CODE = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte")
@@ -61,6 +61,17 @@ def _randomish(value: str) -> bool:
     if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
         return False
     return _shannon(value) >= 3.0
+
+
+ALPHABET_NAME = re.compile(
+    r"(?:^|_)(?:alphabet|charset|characters|chars|alnum|digits|letters|symbols)$", re.I)
+
+
+def _looks_like_alphabet(value: str) -> bool:
+    """A character set is not a credential: every character appears exactly once."""
+    return (len(value) >= 24 and len(set(value)) == len(value)
+            and any(c.isupper() for c in value) and any(c.islower() for c in value)
+            and any(c.isdigit() for c in value))
 
 
 def _mask(value: str) -> str:
@@ -128,12 +139,15 @@ def _emit(rule_id: str, index: ProjectIndex, path: str, line: int, column: int =
         minus=minus, plus=plus, prompt=prompt,
         evidence=evidence,
         fix_kind=fix_kind or "template",
+        confidence=rule.confidence, cwe=rule.cwe,
     ).finalize()
 
 
-def scan(index: ProjectIndex, lang: str = "en") -> list[Finding]:
+def scan(index: ProjectIndex, lang: str = "en", paths: set[str] | None = None) -> list[Finding]:
     out: list[Finding] = []
     for path, text in index.texts.items():
+        if paths is not None and path not in paths:
+            continue
         suffix = Path(path).suffix.lower()
         is_code = suffix in CODE
         lines = text.splitlines()
@@ -195,17 +209,16 @@ def scan(index: ProjectIndex, lang: str = "en") -> list[Finding]:
                 if "credentials" in window.lower() or CORS_CREDS.search(window):
                     out.append(_emit("config/cors-wildcard-credentials", index, path, i, lang=lang,
                                      minus=[line], plus=[_cors_fix(line)], fix_kind="verified"))
+            code = _code_only(line)
             if suffix in (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
-                if "regex" not in line.lower() and re.search("document[.]write[ ]*[(]", _code_only(line)):
+                if "regex" not in line.lower() and _DOC_WRITE.search(code):
                     out.append(_emit("code/xss-output", index, path, i, lang=lang, minus=[line],
                                      plus=["// build a DOM node instead of document.write"],
                                      fix_kind="verified"))
-                elif "regex" not in line.lower() and re.search(
-                        r"\.innerHTML\s*=|dangerouslySetInnerHTML", _code_only(line)):
+                elif "regex" not in line.lower() and _INNER_HTML.search(code):
                     out.append(_emit("code/xss-output", index, path, i, lang=lang, minus=[line],
                                      plus=[line.replace(".innerHTML", ".textContent")],
                                      fix_kind="verified"))
-            code = _code_only(line)
             # A row of a rule table describes a pattern; it is not that pattern in
             # use. Without this, scanning a scanner reports its own table.
             if RULE_ROW.match(line):
@@ -218,7 +231,7 @@ def scan(index: ProjectIndex, lang: str = "en") -> list[Finding]:
                     fix = _line_fix(rule_id, line, path)
                     out.append(_emit(rule_id, index, path, i, lang=lang, minus=[line], plus=fix,
                                      fix_kind="verified" if fix else None))
-            if WEAK_HASH.search(line) and re.search("pass|pwd|secret", line, re.I):
+            if WEAK_HASH.search(line) and _PASS_WORD.search(line):
                 out.append(_emit("auth/md5-sha1-password", index, path, i, lang=lang, minus=[line],
                                  plus=["# bcrypt.hashpw(pw, bcrypt.gensalt(12))"]))
             if UPLOAD.search(line):
@@ -283,11 +296,14 @@ def _entropy(index, path, ln, line, lang) -> list[Finding]:
     if ENV_REF.search(line):
         return []
     m = ASSIGN.search(line)
-    if not m or not NAME_KEYWORD.search(m.group("name")):
+    name = m.group("name") if m else ""
+    if not m or not NAME_KEYWORD.search(name):
         return []
     value = m.group("val")
     if "${" in value or "{" in value:      # template / f-string: computed, not literal
         return []
+    if ALPHABET_NAME.search(name) or _looks_like_alphabet(value):
+        return []                          # a character set, not a secret
     if value.strip().lower().replace(" ", "-") in PLACEHOLDERS or not _randomish(value):
         return []
     return [_emit("secret/assignment-entropy", index, path, ln, m.start() + 1, lang,
@@ -317,43 +333,58 @@ def _has(line: str, *needles: str) -> bool:
     return all(n in low for n in needles)
 
 
+# Patterns are compiled once. Calling `re.search("literal", line)` per line went
+# through the module cache on every call — half a million lookups on a JS project.
+_HOST_CHECK = re.compile(
+    "DANGEROUSLY_DISABLE_HOST_CHECK" + _CQ + "?[ ]*[:=][ ]*" + _CQ + "?(?:1|true|True|yes)")
+_DYNAMIC_EVAL = re.compile("(?<![A-Za-z0-9_.])(?:eval|exec)[ ]*[(]")
+_COOKIE_FLAGS = re.compile("(?:secure|httponly)[ ]*:[ ]*false", re.I)
+_AUTOESCAPE = re.compile("autoescape[ ]*[:=][ ]*false", re.I)
+_PUBLIC_ACL = re.compile("(?:ACL|acl)" + _CQ + "?[ ]*[:=][ ]*" + _CQ + "public-read-write" + _CQ)
+_DEFAULT_CRED = re.compile(
+    "(?:password|passwd|pwd)" + _CQ + "?[ ]*[:=][ ]*" + _CQ
+    + "(?:admin|123456|password|admin123)" + _CQ, re.I)
+_JWT_IGNORE = re.compile("ignoreExpiration[ ]*:[ ]*true", re.I)
+_INSECURE_RANDOM = re.compile("(?:Math|random)[.]random[ ]*[(]")
+_WEAK_HASH_ROUNDS = re.compile(
+    "(?:bcrypt|genSalt)(?:[.][A-Za-z0-9_]+)?[ ]*[(][^)]*,[ ]*[0-4][ ]*[)]")
+_REDIRECT_CALL = re.compile("(?<![A-Za-z0-9_])redirect[(]")
+_WEAK_CRYPTO_JS = (
+    re.compile("(?:DES|ARC4|DES3|Blowfish|IDEA|TripleDES)[.]new[ ]*[(]"),
+    re.compile("AES[.]MODE_ECB|modes[.]ECB[ ]*[(]|AESModeOfOperationECB"),
+    re.compile("algorithms[.](?:DES|ARC4|Blowfish|IDEA|TripleDES)[ ]*[(]"),
+    re.compile("createCipher[ ]*[(]|createDecipher[ ]*[(]"),
+)
+_AES_LITERAL_KEY = re.compile("AES[.]new[ ]*[(][ ]*b?[\"']")
+_PASS_WORD = re.compile("pass|pwd|secret", re.I)
+_DOC_WRITE = re.compile("document[.]write[ ]*[(]")
+_INNER_HTML = re.compile(r"\.innerHTML\s*=|dangerouslySetInnerHTML")
+_PATH_ALIAS_REQUIRE = re.compile(
+    r"(?:const|let|var)\s+(\w+)\s*=\s*require\(\s*['\"]path['\"]\s*\)")
+_PATH_ALIAS_IMPORT = re.compile(r"import\s+\*\s+as\s+(\w+)\s+from\s+['\"]path['\"]")
+_TEMPLATE_SAFE = re.compile(r"\|\s*safe")
+
 LINE_RULES = [
     ("config/allowed-hosts-wildcard", lambda line, code: "ALLOWED_HOSTS" in line and chr(42) in line),
-    ("config/host-check-disabled", lambda line, code: re.search(
-        "DANGEROUSLY_DISABLE_HOST_CHECK" + _CQ + "?[ ]*[:=][ ]*" + _CQ + "?(?:1|true|True|yes)",
-        line) is not None),
+    ("config/host-check-disabled", lambda line, code: _HOST_CHECK.search(line) is not None),
     ("config/csrf-exempt", lambda line, code: "csrf_exempt" in code),
-    ("code/dynamic-eval", lambda line, code: re.search(
-        "(?<![A-Za-z0-9_.])(?:eval|exec)[ ]*[(]", code) is not None),
-    ("config/cookie-flags", lambda line, code: re.search(
-        "(?:secure|httponly)[ ]*:[ ]*false", code, re.I) is not None),
+    ("code/dynamic-eval", lambda line, code: _DYNAMIC_EVAL.search(code) is not None),
+    ("config/cookie-flags", lambda line, code: _COOKIE_FLAGS.search(code) is not None),
     ("config/tls-verification-off", lambda line, code: _has(code, "verify=false")
         or "NODE_TLS_REJECT_UNAUTHORIZED" in code or "AutoAddPolicy" in code),
-    ("config/autoescape-off", lambda line, code: re.search(
-        "autoescape[ ]*[:=][ ]*false", code, re.I) is not None),
-    ("config/object-storage-public-acl", lambda line, code: re.search(
-        "(?:ACL|acl)" + _CQ + "?[ ]*[:=][ ]*" + _CQ + "public-read-write" + _CQ, line) is not None),
-    ("secret/default-credentials", lambda line, code: re.search(
-        "(?:password|passwd|pwd)" + _CQ + "?[ ]*[:=][ ]*" + _CQ
-        + "(?:admin|123456|password|admin123)" + _CQ,
-        line, re.I) is not None),
+    ("config/autoescape-off", lambda line, code: _AUTOESCAPE.search(code) is not None),
+    ("config/object-storage-public-acl", lambda line, code: _PUBLIC_ACL.search(line) is not None),
+    ("secret/default-credentials", lambda line, code: _DEFAULT_CRED.search(line) is not None),
     ("auth/jwt-misuse", lambda line, code: ("jwt" in code.lower() and "algorithms" in line.lower()
                                             and "none" in line.lower())
-        or re.search("ignoreExpiration[ ]*:[ ]*true", line, re.I) is not None),
-    ("auth/insecure-token-source", lambda line, code: re.search(
-        "(?:Math|random)[.]random[ ]*[(]", line) is not None
+        or _JWT_IGNORE.search(line) is not None),
+    ("auth/insecure-token-source", lambda line, code: _INSECURE_RANDOM.search(line) is not None
         and any(w in line.lower() for w in ("token", "secret", "session", "apikey", "nonce"))),
-    ("auth/weak-password-hash", lambda line, code: re.search(
-        "(?:bcrypt|genSalt)(?:[.][A-Za-z0-9_]+)?[ ]*[(][^)]*,[ ]*[0-4][ ]*[)]", code) is not None),
-    ("code/open-redirect", lambda line, code: re.search(
-        "(?<![A-Za-z0-9_])redirect[(]", code) is not None
+    ("auth/weak-password-hash", lambda line, code: _WEAK_HASH_ROUNDS.search(code) is not None),
+    ("code/open-redirect", lambda line, code: _REDIRECT_CALL.search(code) is not None
         and any(w in code for w in ("request", "next", "return_url", "redirect_uri", "url"))),
-    ("code/weak-crypto", lambda line, code: any(re.search(p, code) for p in (
-        "(?:DES|ARC4|DES3|Blowfish|IDEA|TripleDES)[.]new[ ]*[(]",
-        "AES[.]MODE_ECB|modes[.]ECB[ ]*[(]|AESModeOfOperationECB",
-        "algorithms[.](?:DES|ARC4|Blowfish|IDEA|TripleDES)[ ]*[(]",
-        "createCipher[ ]*[(]|createDecipher[ ]*[(]"))
-        or re.search("AES[.]new[ ]*[(][ ]*b?[\"']", line) is not None),
+    ("code/weak-crypto", lambda line, code: any(p.search(code) for p in _WEAK_CRYPTO_JS)
+        or _AES_LITERAL_KEY.search(line) is not None),
 ]
 
 WEAK_HASH = re.compile("hashlib[.](?:md5|sha1)[ ]*[(]"
@@ -445,10 +476,10 @@ def _code_only(line: str) -> str:
 
 def _path_alias(text: str) -> str:
     """`const p = require("path")` → p; default to path."""
-    m = re.search(r"(?:const|let|var)\s+(\w+)\s*=\s*require\(\s*['\"]path['\"]\s*\)", text)
+    m = _PATH_ALIAS_REQUIRE.search(text)
     if m:
         return m.group(1)
-    m = re.search(r"import\s+\*\s+as\s+(\w+)\s+from\s+['\"]path['\"]", text)
+    m = _PATH_ALIAS_IMPORT.search(text)
     return m.group(1) if m else "path"
 
 
@@ -591,7 +622,7 @@ OPTIONAL_NAMES = {"ImportError", "ModuleNotFoundError", "Exception", "BaseExcept
 def _optional_lines(tree: ast.AST) -> set[int]:
     """`try: import x except ImportError` — the project means for x to be absent."""
     out: set[int] = set()
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if not isinstance(node, ast.Try):
             continue
         caught = False
@@ -606,7 +637,7 @@ def _optional_lines(tree: ast.AST) -> set[int]:
                 caught = True
         if not caught:
             continue
-        for inner in ast.walk(node):
+        for inner in walk_nodes(node):
             if isinstance(inner, (ast.Import, ast.ImportFrom)):
                 out.add(getattr(inner, "lineno", 0))
     return out
@@ -631,6 +662,7 @@ def _undeclared_imports(index: ProjectIndex, lang: str) -> list[Finding]:
     stdlib = set(getattr(_sys, "stdlib_module_names", ())) | {"__future__"}
     from .core import parse_requirements
     manifests: dict[str, set[str]] = {}
+    manifest_file: dict[str, str] = {}
     for rel_path in index.files:
         name = Path(rel_path).name
         # A Python import is judged only against Python manifests. A repo with
@@ -640,13 +672,16 @@ def _undeclared_imports(index: ProjectIndex, lang: str) -> list[Finding]:
             deps_ex = parse_requirements(index.root / folder)
             manifests.setdefault(folder, set()).update(
                 d.name.lower().replace("-", "_") for d in deps_ex if d.ecosystem == "pypi")
+            if folder not in manifest_file or name == "pyproject.toml":
+                manifest_file[folder] = name
 
-    def declared_for(rel_path: str) -> set[str] | None:
+    def declared_for(rel_path: str) -> tuple[set[str], str] | None:
         parts = Path(rel_path).parent.parts
         for depth in range(len(parts), -1, -1):
             folder = "/".join(parts[:depth]) or "."
             if folder in manifests:
-                return manifests[folder]
+                prefix = "" if folder == "." else folder.rstrip("/") + "/"
+                return manifests[folder], prefix + manifest_file[folder]
         return None                      # no manifest at all: nothing to compare against
 
     local = {Path(f).stem for f in index.files}
@@ -654,10 +689,14 @@ def _undeclared_imports(index: ProjectIndex, lang: str) -> list[Finding]:
     local |= {Path(f).parts[0] for f in index.files if len(Path(f).parts) > 1}
     local |= {Path(f).parts[1] for f in index.files
               if len(Path(f).parts) > 2 and Path(f).parts[0] == "src"}
-    seen: dict[str, tuple[str, int]] = {}
+    seen: dict[str, tuple[str, int, str]] = {}
     for path, tree in index.trees.items():
+        declared = declared_for(path)          # once per file, not once per import
+        if declared is None:
+            continue                           # no manifest at all: nothing to compare against
+        deps, manifest = declared
         optional = _optional_lines(tree)
-        for node in ast.walk(tree):
+        for node in walk_nodes(tree):
             if getattr(node, "lineno", 0) in optional:
                 continue
             names: list[str] = []
@@ -665,20 +704,17 @@ def _undeclared_imports(index: ProjectIndex, lang: str) -> list[Finding]:
                 names = [a.name.split(".")[0] for a in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 names = [node.module.split(".")[0]]
-            declared = declared_for(path)
-            if declared is None:
-                continue
             for name in names:
                 if name in stdlib or name in local:
                     continue
-                if _declared(name, declared):
+                if _declared(name, deps):
                     continue
-                seen.setdefault(name, (path, node.lineno))
+                seen.setdefault(name, (path, node.lineno, manifest))
     return [_emit("deps/undeclared-import", index, path, line, lang=lang,
                   minus=[f"import {name}"],
-                  plus=[f"# {name} is not in any manifest — add it with a version range"],
+                  plus=[f"# {name} is not in {manifest} — add it with a version range"],
                   module=name)
-            for name, (path, line) in seen.items()]
+            for name, (path, line, manifest) in seen.items()]
 
 
 HOST_MODULES = {"vscode", "electron", "vscode-webview", "vscode-extension-api"}
@@ -692,7 +728,7 @@ JS_IMPORT = re.compile(r"""(?:from|require\(|import)\s*['"]([^'"]+)['"]""")
 JS_SUFFIX = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte")
 
 
-def _nearest_js_deps(index: ProjectIndex, rel_path: str) -> set[str] | None:
+def _nearest_js_deps(index: ProjectIndex, rel_path: str) -> tuple[set[str], str] | None:
     parts = Path(rel_path).parent.parts
     for depth in range(len(parts), -1, -1):
         folder = "/".join(parts[:depth]) or "."
@@ -706,14 +742,15 @@ def _nearest_js_deps(index: ProjectIndex, rel_path: str) -> set[str] | None:
         names: set[str] = set()
         for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
             names.update((data.get(key) or {}).keys())
-        return names
+        manifest = "package.json" if folder == "." else f"{folder}/package.json"
+        return names, manifest
     return None
 
 
 def _js_imports(index: ProjectIndex, lang: str) -> list[Finding]:
     """The JS side of deps/undeclared-import: a bare import no package.json lists."""
     out: list[Finding] = []
-    seen: dict[tuple[str, str], int] = {}
+    seen: dict[tuple[str, str], tuple[int, str]] = {}
     # A monorepo imports its own workspace packages; only the declaring
     # package.json lists them, and it is usually not the nearest one.
     local_pkgs: set[str] = set()
@@ -731,9 +768,10 @@ def _js_imports(index: ProjectIndex, lang: str) -> list[Finding]:
         if not path.endswith(JS_SUFFIX):
             continue
         text = index.texts.get(path, "")
-        deps = _nearest_js_deps(index, path)
-        if deps is None:
+        found = _nearest_js_deps(index, path)
+        if found is None:
             continue
+        deps, manifest = found
         for i, line in enumerate(text.splitlines(), 1):
             for match in JS_IMPORT.finditer(line):
                 spec = match.group(1)
@@ -745,11 +783,11 @@ def _js_imports(index: ProjectIndex, lang: str) -> list[Finding]:
                 name = "/".join(head.split("/")[:2]) if head.startswith("@") else head.split("/")[0]
                 if name in deps or name in HOST_MODULES or name in local_pkgs:
                     continue
-                seen.setdefault((path, name), i)
-    for (path, name), line in seen.items():
+                seen.setdefault((path, name), (i, manifest))
+    for (path, name), (line, manifest) in seen.items():
         out.append(_emit("deps/undeclared-import", index, path, line, lang=lang,
                          minus=[f"import … from {name!r}"],
-                         plus=[f"# {name} is not in the nearest package.json — add it"],
+                         plus=[f"# {name} is not in {manifest} — add it"],
                          module=name))
     return out
 
@@ -801,6 +839,9 @@ HIDDEN_RANGES = ((0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
 # A single stray zero-width space is what a copy-paste leaves behind. These
 # cannot be explained away: an override or a tag character reorders or hides text.
 HIGH_SIGNAL = ((0x202A, 0x202E), (0x2066, 0x2069), (0xE0000, 0xE007F))
+HIDDEN_RE = re.compile(
+    "[" + "".join(f"{re.escape(chr(lo))}-{re.escape(chr(hi))}"
+                  for lo, hi in HIDDEN_RANGES) + "]")
 AGENT_DIR = re.compile(r"(?:^|/)[.](?:claude|cursor|github|windsurf|continue)/")
 
 
@@ -823,7 +864,7 @@ def _string_lines(text: str) -> set[int]:
 
 
 def _hidden_codes(text: str) -> list[int]:
-    return [ord(ch) for ch in text if any(lo <= ord(ch) <= hi for lo, hi in HIDDEN_RANGES)]
+    return [ord(m.group(0)) for m in HIDDEN_RE.finditer(text)]
 
 
 def _instruction_file(rel_path: str) -> bool:
@@ -875,7 +916,7 @@ def _java_rules(index: ProjectIndex, lang: str) -> list[Finding]:
                 continue
             if JAVA_WEAK.search(line):
                 out.append(_emit("code/weak-crypto", index, path, i, lang=lang, minus=[line]))
-            if WEAK_HASH.search(line) and re.search("pass|pwd|secret", line, re.I):
+            if WEAK_HASH.search(line) and _PASS_WORD.search(line):
                 out.append(_emit("auth/md5-sha1-password", index, path, i, lang=lang, minus=[line]))
     return out
 

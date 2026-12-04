@@ -5,7 +5,7 @@
 ## 先跑起来（约 1 分钟）
 
 ```bash
-cd wrasse-1.0.0
+cd wrasse
 ```
 
 ```bash
@@ -22,7 +22,7 @@ wrasse audit examples/playground --offline
 python -m unittest discover -s tests
 ```
 
-应当看到 `Ran 268 tests ... OK`，约 5 秒。
+应当看到 `Ran 294 tests ... OK`，约 5 秒。
 
 ## 我们最想要的反馈，按重要性排
 
@@ -60,13 +60,13 @@ wrasse audit tests/corpus/secure --offline
 
 **5. 代码结构**
 
-11 个模块、约 5300 行、零第三方依赖。`core.py` 是项目模型（L0），`facts.py` 是行级规则（L1），`structure.py` 是 AST 规则（L2），`report.py` 是输出。看目录就能猜到职责，如果猜不到，说明结构有问题。
+14 个模块、约 6700 行、零第三方依赖。`core.py` 是项目模型（L0），`facts.py` 是行级规则（L1），`structure.py` 是 AST 规则（L2），`cache.py` 是增量缓存，`report.py` 是输出。看目录就能猜到职责，如果猜不到，说明结构有问题。
 
 ## 已知的、不用报的
 
 - 只支持 Python / FastAPI
 - 授权分析以结构性判断为主：能抓"完全没写"和"只在一个角色分支里写"，抓不到更复杂的业务逻辑
-- 没有增量扫描（1.4 万文件的语料要跑一分钟）
+- 增量扫描只复用未改动文件的 L1 结果；结构性规则（跨文件授权、数据流）每次都在完整索引上重跑
 - `include_router` 只解析静态 prefix
 - 62 条规则，覆盖面远小于 Semgrep
 

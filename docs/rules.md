@@ -10,7 +10,7 @@
 
 ### `agent/env-not-ignored` — Secrets readable by an agent or committed
 
-**HIGH** · needs_review · privacy
+**HIGH** · needs_review · privacy · confidence medium · CWE-526
 
 A .env file is present and is not excluded from version control or from the assistant's file index.
 
@@ -23,7 +23,7 @@ A .env file is present and is not excluded from version control or from the assi
 
 ### `error/stack-to-client` — Exception text returned to the client
 
-**HIGH** · confirmed · privacy
+**HIGH** · confirmed · privacy · confidence high · CWE-209
 
 A traceback discloses file paths, SQL statements and dependency versions to whoever triggers an error.
 
@@ -36,7 +36,7 @@ A traceback discloses file paths, SQL statements and dependency versions to whoe
 
 ### `leak/machine-path` — Document or config leaks a machine path or private address
 
-**MEDIUM** · needs_review · privacy
+**MEDIUM** · needs_review · privacy · confidence medium · CWE-200
 
 A username, home directory or internal address discloses host layout to readers of the repository.
 
@@ -49,7 +49,7 @@ A username, home directory or internal address discloses host layout to readers 
 
 ### `log/sensitive-field` — Sensitive value written to logs
 
-**MEDIUM** · needs_review · privacy
+**MEDIUM** · needs_review · privacy · confidence medium · CWE-532
 
 Log records are persisted, collected and retained far longer than the request that produced them.
 
@@ -62,7 +62,7 @@ Log records are persisted, collected and retained far longer than the request th
 
 ### `response/model-leaks-secret` — Response model exposes a secret field
 
-**MEDIUM** · needs_review · privacy
+**MEDIUM** · needs_review · privacy · confidence medium · CWE-200
 
 The response schema serializes these fields by default.
 
@@ -75,7 +75,7 @@ The response schema serializes these fields by default.
 
 ### `secret/assignment-entropy` — Hard-coded secret by name and entropy
 
-**HIGH** · confirmed · privacy
+**HIGH** · confirmed · privacy · confidence medium · CWE-798
 
 The identifier denotes a secret and the literal has enough entropy to be a real value rather than a placeholder.
 
@@ -88,7 +88,7 @@ The identifier denotes a secret and the literal has enough entropy to be a real 
 
 ### `secret/default-credentials` — Default credentials shipped
 
-**CRITICAL** · confirmed · privacy
+**CRITICAL** · confirmed · privacy · confidence high · CWE-1392
 
 Default credentials are the first combination attempted in automated login attacks.
 
@@ -101,7 +101,7 @@ Default credentials are the first combination attempted in automated login attac
 
 ### `secret/frontend-env` — Secret exposed through a public frontend variable
 
-**CRITICAL** · confirmed · privacy
+**CRITICAL** · confirmed · privacy · confidence high · CWE-798
 
 NEXT_PUBLIC_, VITE_ and REACT_APP_ variables are inlined into the client bundle at build time.
 
@@ -114,7 +114,7 @@ NEXT_PUBLIC_, VITE_ and REACT_APP_ variables are inlined into the client bundle 
 
 ### `secret/in-frontend-bundle` — Secret literal inside browser code
 
-**CRITICAL** · confirmed · privacy
+**CRITICAL** · confirmed · privacy · confidence high · CWE-798
 
 A provider key literal is present in a file the browser downloads.
 
@@ -127,7 +127,7 @@ A provider key literal is present in a file the browser downloads.
 
 ### `secret/in-git-history` — Secret committed in git history
 
-**CRITICAL** · confirmed · privacy
+**CRITICAL** · confirmed · privacy · confidence high · CWE-798
 
 Removing the line does not remove it from existing clones, forks or CI caches.
 
@@ -140,7 +140,7 @@ Removing the line does not remove it from existing clones, forks or CI caches.
 
 ### `secret/private-key-block` — Private key committed to source
 
-**CRITICAL** · confirmed · privacy
+**CRITICAL** · confirmed · privacy · confidence high · CWE-321
 
 PEM private-key material is readable in a tracked file.
 
@@ -153,7 +153,7 @@ PEM private-key material is readable in a tracked file.
 
 ### `secret/provider-key` — Hard-coded provider key
 
-**CRITICAL** · confirmed · privacy
+**CRITICAL** · confirmed · privacy · confidence high · CWE-798
 
 The value matches a published credential format for a cloud provider and is stored in the source tree.
 
@@ -166,7 +166,7 @@ The value matches a published credential format for a cloud provider and is stor
 
 ### `upload/path-from-filename` — Uploaded filename used in a path
 
-**HIGH** · confirmed · privacy
+**HIGH** · confirmed · privacy · confidence high · CWE-22
 
 A filename containing path separators or .. resolves outside the upload directory.
 
@@ -183,7 +183,7 @@ A filename containing path separators or .. resolves outside the upload director
 
 ### `agent/hidden-instructions` — Invisible characters in an agent instruction file
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-506
 
 Zero-width and bidirectional control characters can encode instructions that are invisible in review.
 
@@ -196,7 +196,7 @@ Zero-width and bidirectional control characters can encode instructions that are
 
 ### `api/unbounded-query` — Route returns an unbounded query
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-770
 
 The handler returns every row matching the query; the result set grows with the table.
 
@@ -209,7 +209,7 @@ The handler returns every row matching the query; the result set grows with the 
 
 ### `auth/insecure-token-source` — Security token built from a predictable source
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-330
 
 Math.random and random.random are not cryptographically secure; the next value is predictable.
 
@@ -222,7 +222,7 @@ Math.random and random.random are not cryptographically secure; the next value i
 
 ### `auth/jwt-misuse` — JWT verification can be bypassed
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-347
 
 alg:none accepts an unsigned token; a key literal is readable by anyone with the source.
 
@@ -235,7 +235,7 @@ alg:none accepts an unsigned token; a key literal is readable by anyone with the
 
 ### `auth/md5-sha1-password` — Password hashed with MD5 or SHA-1
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-328
 
 Both digest functions are fast enough for billions of candidates per second on commodity GPUs.
 
@@ -248,7 +248,7 @@ Both digest functions are fast enough for billions of candidates per second on c
 
 ### `auth/weak-password-hash` — Password hash with a very low work factor
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-916
 
 A cost factor of 4 is exhausted in seconds by an offline attack.
 
@@ -261,7 +261,7 @@ A cost factor of 4 is exhausted in seconds by an offline attack.
 
 ### `authz/admin-route-unprotected` — Admin route checks login but not role
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-862
 
 The route requires authentication but no role, so any authenticated account reaches an administrative path.
 
@@ -274,7 +274,7 @@ The route requires authentication but no role, so any authenticated account reac
 
 ### `authz/mass-assignment` — Request model lets the caller set a privileged field
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-915
 
 The request body binds directly onto the model, including fields that carry privilege.
 
@@ -287,7 +287,7 @@ The request body binds directly onto the model, including fields that carry priv
 
 ### `authz/partial-role-check` — Ownership check only applies to one role
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-863
 
 The ownership check is inside one role branch; other roles do not pass through it.
 
@@ -300,7 +300,7 @@ The ownership check is inside one role branch; other roles do not pass through i
 
 ### `authz/query-without-owner` — Query loads an object without an ownership check
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-639
 
 A caller-supplied identifier reaches the database with no owner or tenant constraint in this function.
 
@@ -313,7 +313,7 @@ A caller-supplied identifier reaches the database with no owner or tenant constr
 
 ### `authz/route-without-auth` — Route has no authentication in its dependency chain
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-306
 
 No Depends, router-level dependency or middleware attaches an identity to this route.
 
@@ -326,7 +326,7 @@ No Depends, router-level dependency or middleware attaches an identity to this r
 
 ### `code/command-injection` — Caller-supplied value reaches a command
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-78
 
 The shell interprets metacharacters in the value, so ; or $() starts a second command.
 
@@ -339,7 +339,7 @@ The shell interprets metacharacters in the value, so ; or $() starts a second co
 
 ### `code/dynamic-eval` — eval/exec runs a string as code
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-95
 
 The value is evaluated as source code.
 
@@ -352,7 +352,7 @@ The value is evaluated as source code.
 
 ### `code/fail-open` — Verification fails open
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-636
 
 The except branch returns True, so an error inside the check is treated as a pass.
 
@@ -365,7 +365,7 @@ The except branch returns True, so an error inside the check is treated as a pas
 
 ### `code/nosql-injection` — Request data used as a query filter
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-943
 
 The query filter is built from request data and can carry operators such as $gt or $where.
 
@@ -378,7 +378,7 @@ The query filter is built from request data and can carry operators such as $gt 
 
 ### `code/open-redirect` — Redirect target comes from the request
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-601
 
 The redirect target comes from the request, so a link on this domain can land on another.
 
@@ -391,7 +391,7 @@ The redirect target comes from the request, so a link on this domain can land on
 
 ### `code/sql-string-built` — SQL string built from a caller-supplied value
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-89
 
 The value reaches the database as SQL text rather than as a bound parameter.
 
@@ -404,7 +404,7 @@ The value reaches the database as SQL text rather than as a bound parameter.
 
 ### `code/ssrf` — Outbound request uses a caller-supplied URL
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-918
 
 The URL reaches the HTTP client without a host allowlist, so it can address internal services.
 
@@ -417,7 +417,7 @@ The URL reaches the HTTP client without a host allowlist, so it can address inte
 
 ### `code/ssti` — Request value used as a template
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-1336
 
 The request value is compiled as a template, so template syntax is evaluated.
 
@@ -430,7 +430,7 @@ The request value is compiled as a template, so template syntax is evaluated.
 
 ### `code/unsafe-deserialization` — Unsafe deserialization of untrusted data
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-502
 
 pickle and yaml.load invoke constructors during parsing.
 
@@ -443,7 +443,7 @@ pickle and yaml.load invoke constructors during parsing.
 
 ### `code/weak-crypto` — Broken or misused cipher
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-327
 
 The algorithm or mode is deprecated or leaks structure; a key literal is stored in the source.
 
@@ -456,7 +456,7 @@ The algorithm or mode is deprecated or leaks structure; a key literal is stored 
 
 ### `code/xss-output` — Request data rendered into HTML without escaping
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-79
 
 The value is emitted as markup, so a tag in it becomes script.
 
@@ -469,7 +469,7 @@ The value is emitted as markup, so a tag in it becomes script.
 
 ### `config/allowed-hosts-wildcard` — Host header check accepts any host
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-942
 
 With a wildcard any Host header is accepted, including one controlled by an attacker.
 
@@ -482,7 +482,7 @@ With a wildcard any Host header is accepted, including one controlled by an atta
 
 ### `config/api-docs-public` — API docs and schema left open
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-200
 
 The OpenAPI document and the documentation UI are served without authentication.
 
@@ -495,7 +495,7 @@ The OpenAPI document and the documentation UI are served without authentication.
 
 ### `config/autoescape-off` — Template autoescaping disabled
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-79
 
 Autoescaping is disabled, so every interpolated value is emitted as markup.
 
@@ -508,7 +508,7 @@ Autoescaping is disabled, so every interpolated value is emitted as markup.
 
 ### `config/cookie-flags` — Session cookie missing Secure or HttpOnly
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-614
 
 Without HttpOnly the cookie is readable by script; without Secure it is sent over plain HTTP.
 
@@ -521,7 +521,7 @@ Without HttpOnly the cookie is readable by script; without Secure it is sent ove
 
 ### `config/cors-wildcard-credentials` — CORS allows any origin with credentials
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-942
 
 Wildcard origins combined with credentials allow any site to read authenticated responses.
 
@@ -534,7 +534,7 @@ Wildcard origins combined with credentials allow any site to read authenticated 
 
 ### `config/csrf-exempt` — CSRF protection turned off for a view
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-352
 
 A browser holding the session cookie can be made to submit this request from any site.
 
@@ -547,7 +547,7 @@ A browser holding the session cookie can be made to submit this request from any
 
 ### `config/debug-enabled` — Debug mode enabled
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-489
 
 Debug mode exposes an interactive traceback and, depending on the framework, a console.
 
@@ -560,7 +560,7 @@ Debug mode exposes an interactive traceback and, depending on the framework, a c
 
 ### `config/host-check-disabled` — Host header protection disabled
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-16
 
 The Host header check is disabled, so any hostname is accepted.
 
@@ -573,7 +573,7 @@ The Host header check is disabled, so any hostname is accepted.
 
 ### `config/object-storage-public-acl` — Object storage ACL allows public writes
 
-**CRITICAL** · confirmed · ai
+**CRITICAL** · confirmed · ai · confidence high · CWE-732
 
 The bucket ACL permits public write, so any holder of the URL can modify or delete objects.
 
@@ -586,7 +586,7 @@ The bucket ACL permits public write, so any holder of the URL can modify or dele
 
 ### `config/rate-limit-key` — Rate limit keyed on the proxy address
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-770
 
 Keyed on the proxy address, all clients share one quota.
 
@@ -599,7 +599,7 @@ Keyed on the proxy address, all clients share one quota.
 
 ### `config/tls-verification-off` — TLS certificate verification disabled
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-295
 
 Certificate verification is disabled, so any intermediary is trusted.
 
@@ -612,7 +612,7 @@ Certificate verification is disabled, so any intermediary is trusted.
 
 ### `deps/insecure-source` — Dependency installed over plain HTTP
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-494
 
 The dependency is fetched over plain HTTP, where any intermediary can replace the archive.
 
@@ -625,7 +625,7 @@ The dependency is fetched over plain HTTP, where any intermediary can replace th
 
 ### `deps/lockfile-integrity` — Lockfile entries carry no integrity hash
 
-**MEDIUM** · confirmed · ai
+**MEDIUM** · confirmed · ai · confidence high · CWE-494
 
 Without an integrity hash, a registry or mirror can substitute the package undetected.
 
@@ -638,7 +638,7 @@ Without an integrity hash, a registry or mirror can substitute the package undet
 
 ### `deps/new-package` — Dependency published very recently
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-1104
 
 The package first appeared recently; slopsquatting registers an invented name ahead of its use.
 
@@ -651,7 +651,7 @@ The package first appeared recently; slopsquatting registers an invented name ah
 
 ### `deps/package-not-found` — Dependency does not exist on PyPI
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-1104
 
 The name does not exist on the registry; installing it executes whoever registered it first.
 
@@ -664,7 +664,7 @@ The name does not exist on the registry; installing it executes whoever register
 
 ### `deps/typosquat` — Dependency name looks misspelled
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-1104
 
 The name is one edit distance from a popular package, the shape used for impersonation.
 
@@ -677,7 +677,7 @@ The name is one edit distance from a popular package, the shape used for imperso
 
 ### `deps/undeclared-import` — Third-party module imported but not declared
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-1104
 
 The module is imported but no manifest declares it, so a clean install fails.
 
@@ -690,7 +690,7 @@ The module is imported but no manifest declares it, so a clean install fails.
 
 ### `deps/version-not-found` — Pinned version does not exist
 
-**MEDIUM** · confirmed · ai
+**MEDIUM** · confirmed · ai · confidence high · CWE-1104
 
 The package exists but the requested version was never published.
 
@@ -703,7 +703,7 @@ The package exists but the requested version was never published.
 
 ### `input/untyped-body` — Request body read without a schema
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-915
 
 Fields are read directly from the request, bypassing model validation of type and range.
 
@@ -716,7 +716,7 @@ Fields are read directly from the request, bypassing model validation of type an
 
 ### `license/mismatch` — Declared licence does not match the licence file
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-1053
 
 The declaration and the LICENSE file disagree, which determines whether downstream use is permitted.
 
@@ -729,7 +729,7 @@ The declaration and the LICENSE file disagree, which determines whether downstre
 
 ### `log/injection` — Request value written into a log line
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-117
 
 A newline in the value produces a forged entry in the log used for incident review.
 
@@ -742,7 +742,7 @@ A newline in the value produces a forged entry in the log used for incident revi
 
 ### `net/ephemeral-host` — Endpoint points at a temporary tunnel or free dynamic domain
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-829
 
 The hostname is reclaimed after expiry; the next registrant receives the same traffic.
 
@@ -755,7 +755,7 @@ The hostname is reclaimed after expiry; the next registrant receives the same tr
 
 ### `net/request-without-timeout` — Outbound request has no timeout
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-400
 
 A request without a timeout holds its worker until the peer closes the connection.
 
@@ -768,7 +768,7 @@ A request without a timeout holds its worker until the peer closes the connectio
 
 ### `response/pii-fields` — Response model exposes strong PII
 
-**MEDIUM** · needs_review · ai
+**MEDIUM** · needs_review · ai · confidence medium · CWE-359
 
 The response carries identity or payment identifiers, which are retained outside the request.
 
@@ -781,7 +781,7 @@ The response carries identity or payment identifiers, which are retained outside
 
 ### `spring/cors-wildcard` — Spring CORS allows every origin
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-942
 
 A bare @CrossOrigin accepts any origin; with credentials it discloses authenticated sessions.
 
@@ -794,7 +794,7 @@ A bare @CrossOrigin accepts any origin; with credentials it discloses authentica
 
 ### `spring/csrf-disabled` — Spring Security CSRF protection disabled
 
-**HIGH** · confirmed · ai
+**HIGH** · confirmed · ai · confidence high · CWE-352
 
 CSRF protection is disabled, so a browser holding the session cookie can be made to submit state-changing requests.
 
@@ -807,7 +807,7 @@ CSRF protection is disabled, so a browser holding the session cookie can be made
 
 ### `spring/permit-all` — Spring Security rule permits every request
 
-**HIGH** · needs_review · ai
+**HIGH** · needs_review · ai · confidence medium · CWE-862
 
 permitAll() removes authentication for every path the matcher covers.
 

@@ -35,6 +35,7 @@ def _finding(path: str, line: int, snippet: str, commit: str, lang: str) -> Find
         minus=[masked], plus=[meta["plus"].replace("{{commit}}", commit[:7])],
         prompt=prompt,
         evidence=[Evidence("commit", path, line, masked, note=commit[:7])],
+        confidence=rule.confidence, cwe=rule.cwe,
     ).finalize()
 
 

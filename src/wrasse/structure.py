@@ -5,7 +5,8 @@ from __future__ import annotations
 import ast
 import re
 
-from .core import Evidence, Finding, ProjectIndex, Status, line_at
+from .core import (Evidence, Finding, ProjectIndex, Status, calls_of, classes_of, funcs_of,
+                   line_at, walk_nodes)
 from .facts import _emit, _path_alias
 
 FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -34,18 +35,34 @@ def _call_name(node: ast.AST) -> str:
 
 
 def _names(node: ast.AST) -> set[str]:
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+    return {n.id for n in walk_nodes(node) if isinstance(n, ast.Name)}
+
+
+UPLOAD_OBJECT = re.compile(r"^(?:upload|file|files|attachment|form|image|avatar|photo|document)\b", re.I)
+
+
+def _upload_attribute(node: ast.AST) -> bool:
+    """`upload.filename`, `file.name` — but not `Path(...).name`, which is everywhere."""
+    if not isinstance(node, ast.Attribute):
+        return False
+    if node.attr == "filename":
+        return True
+    if node.attr != "name":
+        return False
+    base = node.value
+    while isinstance(base, ast.Attribute):
+        base = base.value
+    return isinstance(base, ast.Name) and bool(UPLOAD_OBJECT.match(base.id))
 
 
 def _priv_paths(func) -> dict[str, tuple[str, str]]:
     """name -> (base dir, joined tail) for paths built from a caller filename."""
     out: dict[str, tuple[str, str]] = {}
     from_attr: set[str] = set()
-    for node in ast.walk(func):
-        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute)
-                and node.value.attr in ("filename", "name")):
+    for node in walk_nodes(func):
+        if isinstance(node, ast.Assign) and _upload_attribute(node.value):
             from_attr.update(t.id for t in node.targets if isinstance(t, ast.Name))
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
             continue
         call = node.value
@@ -54,7 +71,7 @@ def _priv_paths(func) -> dict[str, tuple[str, str]]:
         # An upload object's filename, or a name copied from one. A plain
         # parameter called `filename` is the helper's own contract, not traversal.
         touched = any(
-            (isinstance(a, ast.Attribute) and a.attr in ("filename", "name"))
+            _upload_attribute(a)
             or (isinstance(a, ast.Name) and a.id in from_attr)
             for a in call.args
         )
@@ -105,7 +122,7 @@ def _taint_of(func) -> tuple[set[str], set[str]]:
     roots = set(REQUEST_NAMES)
     for _ in range(3):                     # two aliases deep is enough for real code
         added = False
-        for node in ast.walk(func):
+        for node in walk_nodes(func):
             value = getattr(node, "value", None)
             if value is None or not isinstance(node, (ast.Assign, ast.AnnAssign)):
                 continue
@@ -120,7 +137,7 @@ def _taint_of(func) -> tuple[set[str], set[str]]:
                 if target.id not in roots:
                     roots.add(target.id)
                     added = True
-        for node in ast.walk(func):
+        for node in walk_nodes(func):
             # `cmd += request.args["d"]`, `if (n := request.args["x"])`
             if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
                 if _rooted(node.value, roots) or (_names(node.value) & roots):
@@ -192,7 +209,7 @@ def _escaper_context(tree: ast.Module | None) -> tuple[set[str], dict[str, str],
     names: set[str] = set()
     aliases: dict[str, str] = {}
     imported: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imported.add(alias.asname or alias.name.split(".")[0])
@@ -202,9 +219,9 @@ def _escaper_context(tree: ast.Module | None) -> tuple[set[str], dict[str, str],
             for alias in node.names:
                 if alias.name != "*" and _is_html_escaper(f"{node.module}.{alias.name}"):
                     names.add(alias.asname or alias.name)
-    shadowed = {n.name for n in ast.walk(tree)
+    shadowed = {n.name for n in walk_nodes(tree)
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         # `from html import escape` followed by `escape = lambda v: v` at module
         # level: the binding that runs last is the one the call uses.
         if isinstance(node, ast.Assign):
@@ -244,7 +261,7 @@ def _rebound_in(func) -> set[str]:
         out.add(func.args.vararg.arg)
     if func.args.kwarg:
         out.add(func.args.kwarg.arg)
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node is not func:
             out.add(node.name)
         elif isinstance(node, ast.Assign):
@@ -285,7 +302,7 @@ def _sql_vars(func, tainted: set[str]) -> dict[str, int]:
     `execute` it is a plain variable.
     """
     out: dict[str, int] = {}
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
             continue
         value = node.value
@@ -302,7 +319,7 @@ def _sql_vars(func, tainted: set[str]) -> dict[str, int]:
                 out[target.id] = node.lineno
     for _ in range(20):                    # `a = query; b = a; c = b`
         added = False
-        for node in ast.walk(func):
+        for node in walk_nodes(func):
             if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
                 continue
             if not isinstance(node.value, ast.Name) or node.value.id not in out:
@@ -328,7 +345,7 @@ def _text_vars(func, derived: set[str]) -> set[str]:
     """
     out: set[str] = set()
     roots = derived | REQUEST_NAMES
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
             continue
         value = node.value
@@ -338,7 +355,7 @@ def _text_vars(func, derived: set[str]) -> set[str]:
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         out |= {t.id for t in targets if isinstance(t, ast.Name)}
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if (isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name)
                 and isinstance(node.value, (ast.JoinedStr, ast.BinOp, ast.Call))
                 and _names(node.value) & roots):
@@ -346,64 +363,121 @@ def _text_vars(func, derived: set[str]) -> set[str]:
     return out
 
 
-def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
-    """One hop: a helper that puts its parameter into a sink, called with request data.
+INTERPROC_DEPTH = 2        # function boundaries between the request read and the sink
 
-    The article's `api.py -> service.py -> db.execute` shape. One hop only: a
-    second helper in between is not followed, and that limit is in the README.
+
+def _argument_for(call: ast.Call, callee: str, param: str,
+                  params_of: dict[str, list[str]]) -> ast.AST | None:
+    positional = params_of.get(callee, [])
+    if param in positional:
+        position = positional.index(param)
+        if position < len(call.args):
+            return call.args[position]
+    keyword = next((k for k in call.keywords if k.arg == param), None)
+    return keyword.value if keyword is not None else None
+
+
+def _callee_param(callee: str, mode: str, where, params_of: dict[str, list[str]]) -> str | None:
+    if mode == "kw":
+        return str(where)
+    positional = params_of.get(callee, [])
+    position = int(where)
+    return positional[position] if position < len(positional) else None
+
+
+def _interproc(index: ProjectIndex, lang: str) -> list[Finding]:
+    """A bounded call chain: request data -> helper -> ... -> sink.
+
+    Two boundaries. A longer chain is not followed: every extra hop multiplies
+    the false-positive surface, and a path a reviewer cannot read is worse than
+    one marked `needs_review`. Depth is per path, not per file, so a helper that
+    fans out does not multiply the limit.
     """
     params_of: dict[str, list[str]] = {}      # positional only: kwonly cannot be passed by position
+    accepts_of: dict[str, list[str]] = {}     # positional + keyword-only
     home_of: dict[str, str] = {}
     sinks_of: dict[str, list[tuple[str, str]]] = {}
+    edges_of: dict[str, list[tuple[str, str, object, str]]] = {}
     for _path, tree in index.trees.items():
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        for func in funcs_of(tree):
             params = [a.arg for a in func.args.args if a.arg not in ("self", "cls")]
+            kwonly = [a.arg for a in func.args.kwonlyargs]
             params_of[func.name] = params
+            accepts_of[func.name] = params + kwonly
             home_of[func.name] = _path
-            for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            owned = set(params) | set(kwonly)
+            for call in calls_of(func):
                 kind = _sink_kind(call)
-                if not kind or not call.args:
+                if kind and call.args:
+                    touched = _names(call.args[0]) & set(params)
+                    if touched:
+                        sinks_of.setdefault(func.name, []).append((kind, sorted(touched)[0]))
+                callee = _call_name(call.func).rsplit(".", 1)[-1]
+                if callee == func.name:
                     continue
-                touched = _names(call.args[0]) & set(params)
-                if touched:
-                    sinks_of.setdefault(func.name, []).append((kind, sorted(touched)[0]))
+                for position, argument in enumerate(call.args):
+                    touched = _names(argument) & owned
+                    if touched:
+                        edges_of.setdefault(func.name, []).append(
+                            (callee, "pos", position, sorted(touched)[0]))
+                for keyword in call.keywords:
+                    if keyword.arg:
+                        touched = _names(keyword.value) & owned
+                        if touched:
+                            edges_of.setdefault(func.name, []).append(
+                                (callee, "kw", keyword.arg, sorted(touched)[0]))
+
+    cache: dict[tuple[str, str, int], list[tuple[str, list[str]]]] = {}
+
+    def sinks_from(name: str, param: str, depth: int) -> list[tuple[str, list[str]]]:
+        """(sink kind, chain) for taint entering `name` through `param`."""
+        key = (name, param, depth)
+        if key in cache:
+            return cache[key]
+        found = [(kind, [name]) for kind, p in sinks_of.get(name, []) if p == param]
+        if depth > 1:
+            for callee, mode, where, caller_param in edges_of.get(name, []):
+                if caller_param != param:
+                    continue
+                callee_param = _callee_param(callee, mode, where, params_of)
+                if callee_param is None or callee_param in ("self", "cls"):
+                    continue
+                for kind, chain in sinks_from(callee, callee_param, depth - 1):
+                    if name in chain:              # a cycle adds no information
+                        continue
+                    found.append((kind, [name] + chain))
+        cache[key] = found
+        return found
 
     out: list[Finding] = []
     for path, tree in index.trees.items():
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        for func in funcs_of(tree):
             _tainted, derived = _taint_of(func)
-            for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            for call in calls_of(func):
                 callee = _call_name(call.func).rsplit(".", 1)[-1]
                 if callee == func.name:               # a function calling itself proves nothing
                     continue
-                if callee not in sinks_of:
-                    continue
                 if home_of.get(callee) == path:        # same file: the local pass already saw it
                     continue
-                for kind, param in sinks_of[callee]:
-                    positional = params_of.get(callee, [])
-                    if param in positional:
-                        position = positional.index(param)
-                        if position >= len(call.args):
-                            continue
-                        argument = call.args[position]
-                    else:
-                        keyword = next((k for k in call.keywords if k.arg == param), None)
-                        if keyword is None:
-                            continue
-                        argument = keyword.value
+                for param in sorted(accepts_of.get(callee, [])):
+                    argument = _argument_for(call, callee, param, params_of)
+                    if argument is None:
+                        continue
                     # A request value, not just any parameter of the caller, and
                     # not a local that merely happens to be named `request`
                     # (`urllib.request.Request(...)` is not a web request).
                     if not (_names(argument) & derived
                             or REQUEST_READ.search(ast.unparse(argument))):
                         continue
-                    line = call.lineno
-                    src = line_at(index.texts.get(path, ""), line).rstrip()
-                    out.append(_emit(SINK_RULES[kind], index, path, line, lang=lang, minus=[src],
-                                     plus=[f"# {param} reaches the {kind} sink inside {callee}()"],
-                                     evidence=[Evidence("dataflow", path, line,
-                                                        f"request -> {callee}({param}) -> {kind}")]))
+                    for kind, chain in sinks_from(callee, param, INTERPROC_DEPTH):
+                        line = call.lineno
+                        src = line_at(index.texts.get(path, ""), line).rstrip()
+                        via = " -> ".join(chain)
+                        out.append(_emit(
+                            SINK_RULES[kind], index, path, line, lang=lang, minus=[src],
+                            plus=[f"# request data reaches the {kind} sink via {via}"],
+                            evidence=[Evidence("dataflow", path, line,
+                                               f"request -> {via} -> {kind}")]))
     return out
 
 
@@ -418,7 +492,7 @@ def _mass_assignment(index: ProjectIndex, lang: str) -> list[Finding]:
     out: list[Finding] = []
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
-        for node in [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]:
+        for node in classes_of(tree):
             bases = {ast.unparse(b) for b in node.bases}
             if not any(b.endswith(("BaseModel", "Schema")) for b in bases):
                 continue
@@ -444,7 +518,9 @@ def _no_timeout(index: ProjectIndex, lang: str) -> list[Finding]:
     out: list[Finding] = []
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
-        for call in [n for n in ast.walk(tree) if isinstance(n, ast.Call)]:
+        if "requests" not in text and "httpx" not in text:
+            continue
+        for call in calls_of(tree):
             name = _call_name(call.func)
             if name not in HTTP_CALL:
                 continue
@@ -461,13 +537,13 @@ def scan(index: ProjectIndex, lang: str = "en") -> list[Finding]:
     _ESCAPER_CACHE.clear()          # ids are reused once a tree is collected
     _ALIAS_CACHE.clear()
     for path, tree in index.trees.items():
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        for func in funcs_of(tree):
             tainted, derived = _taint_of(func)
             joined = _priv_paths(func)
             tainted |= set(joined)
             sql_names = _sql_vars(func, tainted)
             text_names = _text_vars(func, derived)
-            for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            for call in calls_of(func):
                 out.extend(_check(index, path, func, call, tainted, lang, joined, derived, sql_names,
                                   text_names))
     out.extend(_authz(index, lang))
@@ -506,7 +582,9 @@ def _deser(index: ProjectIndex, lang: str) -> list[Finding]:
     out: list[Finding] = []
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
-        for call in [n for n in ast.walk(tree) if isinstance(n, ast.Call)]:
+        if not any(token in text for token in ("pickle", "yaml", "marshal", "cPickle")):
+            continue
+        for call in calls_of(tree):
             name = _call_name(call.func)
             if name not in DESER_FUNCS:
                 continue
@@ -527,15 +605,17 @@ def _log_calls(index: ProjectIndex, lang: str) -> list[Finding]:
     out: list[Finding] = []
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
-        for call in [n for n in ast.walk(tree) if isinstance(n, ast.Call)]:
+        if "log" not in text.lower() and "print" not in text:
+            continue
+        for call in calls_of(tree):
             name = _call_name(call.func)
             if not re.search(r"(?:^|\.)(?:log|logger|logging|console)\.", name) and name not in ("print", "console.log"):
                 continue
             for arg in list(call.args) + [k.value for k in call.keywords]:
                 if isinstance(arg, ast.Constant):
                     continue
-                identifiers = [n.id for n in ast.walk(arg) if isinstance(n, ast.Name)]
-                identifiers += [n.attr for n in ast.walk(arg) if isinstance(n, ast.Attribute)]
+                identifiers = [n.id for n in walk_nodes(arg) if isinstance(n, ast.Name)]
+                identifiers += [n.attr for n in walk_nodes(arg) if isinstance(n, ast.Attribute)]
                 identifiers = [x for x in identifiers if not _noise(x)]
                 if not any(SENSITIVE.search(x) for x in identifiers):
                     continue
@@ -563,24 +643,29 @@ def _log_injection(index: ProjectIndex, lang: str) -> list[Finding]:
     out: list[Finding] = []
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        if "log" not in text.lower():
+            continue                      # no logging call can be in this file
+        web = bool(WEB_FRAMEWORK.search(text))
+        for func in funcs_of(tree):
+            calls = [c for c in calls_of(func) if LOG_SINK.search(_call_name(c.func))]
+            if not calls:
+                continue                  # do not compute taint for a function that cannot sink
             tainted, derived = _taint_of(func)
             tainted -= {a.arg for a in func.args.args + func.args.kwonlyargs if len(a.arg) < 3}
             # Every parameter is "tainted" for the sink rules; for a log line that is
             # too loose — a CLI's `args` is not a request. Keep the ones that came
             # from the request, plus any handler in a file that imports a web framework.
-            web = bool(WEB_FRAMEWORK.search(text))
             if not web:
                 tainted &= derived
             # Sanitising at the assignment is the usual shape; follow it.
-            for node in ast.walk(func):
+            for node in walk_nodes(func):
                 if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                     if LOG_CLEAN.search(ast.get_source_segment(text, node.value) or ""):
                         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                         tainted -= {t_.id for t_ in targets if isinstance(t_, ast.Name)}
             if not tainted:
                 continue
-            for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            for call in calls:
                 # Only a logging call: `print` on a CLI writes to a terminal, which
                 # is not the artifact an incident review reads back.
                 if not LOG_SINK.search(_call_name(call.func)):
@@ -596,8 +681,8 @@ def _log_injection(index: ProjectIndex, lang: str) -> list[Finding]:
                     segment = ast.get_source_segment(text, arg) or ""
                     if LOG_CLEAN.search(segment):
                         continue
-                    names = {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)}
-                    names |= {n.attr for n in ast.walk(arg) if isinstance(n, ast.Attribute)}
+                    names = {n.id for n in walk_nodes(arg) if isinstance(n, ast.Name)}
+                    names |= {n.attr for n in walk_nodes(arg) if isinstance(n, ast.Attribute)}
                     free = [n for n in names & tainted if not NUMERIC_NAME.search(n)]
                     if not free:
                         continue
@@ -652,8 +737,8 @@ def _host_fixed(node: ast.AST) -> bool:
 
 def _upload_shaped(arg: ast.AST, tainted: set[str]) -> bool:
     """An upload object's filename — not a helper's own `filename` parameter."""
-    for a in ast.walk(arg):
-        if isinstance(a, ast.Attribute) and a.attr in ("filename", "name"):
+    for a in walk_nodes(arg):
+        if _upload_attribute(a):
             return True
     return bool(_names(arg) & tainted & {n for n in _names(arg) if re.search(r"^upload", n, re.I)})
 
@@ -730,7 +815,7 @@ def _url_family(func, seeds: set[str]) -> set[str]:
     out = set(seeds)
     for _ in range(4):
         added = False
-        for node in ast.walk(func):
+        for node in walk_nodes(func):
             if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
                 continue
             value = node.value
@@ -855,7 +940,7 @@ def _ssrf_guarded(index, path: str, func, url_names: set[str], sink_line: int,
         return False
 
     src = index_text(index, path)
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if not isinstance(node, ast.If):
             continue
         if not _dominates(func, node, sink_line, sink, tree):
@@ -924,7 +1009,13 @@ def _check(index, path, func, call, tainted, lang, joined: dict | None = None,
                              plus=["subprocess.run([cmd, *args], shell=False)"]))
 
     elif short in PATH_SINKS:
-        arg = first
+        # `read_text` / `write_text` put the path in the receiver; their first
+        # argument is the content. Reading args[0] there reported the text being
+        # written as if it were the filename.
+        if short in {"read_text", "read_bytes", "write_text"} and isinstance(call.func, ast.Attribute):
+            arg = call.func.value
+        else:
+            arg = first
         uploadish = _upload_shaped(arg, tainted) or (
             isinstance(arg, ast.Name) and bool(joined) and arg.id in joined)
         # A value read through the request, not any local called `payload` and
@@ -985,7 +1076,7 @@ PUBLIC_PREFIX = re.compile(r"^/(?:health|healthz|ping|metrics|docs|openapi|redoc
 
 
 def _names_like(node: ast.AST, pattern) -> bool:
-    for sub in ast.walk(node):
+    for sub in walk_nodes(node):
         if isinstance(sub, ast.Name) and pattern.search(sub.id):
             return True
         if isinstance(sub, ast.Attribute) and pattern.search(sub.attr):
@@ -1067,7 +1158,7 @@ def _later_rejects(func, target: ast.If) -> bool:
     either way. Nothing after the `if` means the function falls off and returns
     None, which does refuse.
     """
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         for field_name in ("body", "orelse", "finalbody"):
             body = getattr(node, field_name, None)
             if not isinstance(body, list) or target not in body:
@@ -1088,7 +1179,7 @@ def _assigned_at(func, line: int) -> str | None:
     `audit.query(...); order = db.get(Order, id)` puts two calls on one line; the
     resource is still the one whose result is bound, not the one beside it.
     """
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
             continue
         if getattr(node, "lineno", None) != line:
@@ -1198,7 +1289,7 @@ def _swallowing_classes(tree) -> set[str]:
     if hit is not None:
         return set(hit)                       # type: ignore[arg-type]
     out: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if not isinstance(node, ast.ClassDef):
             continue
         for item in node.body:
@@ -1229,7 +1320,7 @@ def _guarded_path(func, target: ast.AST, sink_line: int | None = None,
     sink has to sit inside the same block as the guard.
     """
     parents: dict[int, ast.AST] = {}
-    for node in ast.walk(func):
+    for node in walk_nodes(func):
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
 
@@ -1342,7 +1433,7 @@ def _owner_evidence(node: ast.AST, anchor: str | None = None,
         # the anchor is the resource, even though it does not spell the name.
         # Another call that merely shares the line is not.
         if anchor_line is not None and getattr(sub, "lineno", None) == anchor_line:
-            for stmt in ast.walk(node):
+            for stmt in walk_nodes(node):
                 if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or stmt.value is None:
                     continue
                 value = stmt.value
@@ -1355,7 +1446,7 @@ def _owner_evidence(node: ast.AST, anchor: str | None = None,
                     return True
         return False
 
-    for sub in ast.walk(node):
+    for sub in walk_nodes(node):
         if not isinstance(sub, ast.Call):
             continue
         callee = _call_name(sub.func)
@@ -1372,7 +1463,7 @@ def _owner_evidence(node: ast.AST, anchor: str | None = None,
             # `.filter(Order.owner_id == user.id)` is a constraint even without a keyword
             if isinstance(arg, ast.Compare) and _owner_compare(arg):
                 return True
-    for sub in ast.walk(node):
+    for sub in walk_nodes(node):
         if not isinstance(sub, ast.If):
             continue
         if not about_the_resource(sub.test):
@@ -1411,7 +1502,7 @@ def _function_at(index: ProjectIndex, path: str, line: int):
     tree = index.trees.get(path)
     if tree is None:
         return None
-    for node in ast.walk(tree):
+    for node in walk_nodes(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno == line:
             return node
     return None
@@ -1422,7 +1513,7 @@ def _role_guarded_only(index: ProjectIndex, route) -> ast.If | None:
     func = _function_at(index, route.file, route.line)
     if func is None:
         return None
-    guarded = [n for n in ast.walk(func)
+    guarded = [n for n in walk_nodes(func)
                if isinstance(n, ast.If) and ROLE_WORD.search(ast.unparse(n.test))
                and _owner_evidence(n)]
     if not guarded:
@@ -1451,9 +1542,9 @@ def _ssti(index: ProjectIndex, lang: str) -> list[Finding]:
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
         jinja = "jinja2" in text
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        for func in funcs_of(tree):
             tainted, _ = _taint_of(func)
-            for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            for call in calls_of(func):
                 short = _call_name(call.func).rsplit(".", 1)[-1]
                 if short not in TEMPLATE_SINKS or not call.args:
                     continue
@@ -1474,11 +1565,11 @@ def _nosql(index: ProjectIndex, lang: str) -> list[Finding]:
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
         mongo = bool(MONGO_HINT.search(text))
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        for func in funcs_of(tree):
             tainted, derived = _taint_of(func)
             if not tainted:
                 continue
-            for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            for call in calls_of(func):
                 name = _call_name(call.func)
                 short = name.rsplit(".", 1)[-1]
                 if short not in MONGO_METHODS or not call.args:
@@ -1544,10 +1635,10 @@ def _fail_open(index: ProjectIndex, lang: str) -> list[Finding]:
     out: list[Finding] = []
     for path, tree in index.trees.items():
         text = index.texts.get(path, "")
-        for func in [n for n in ast.walk(tree) if isinstance(n, FUNC)]:
+        for func in funcs_of(tree):
             if not VERIFY_NAME.match(func.name):
                 continue
-            for node in ast.walk(func):
+            for node in walk_nodes(func):
                 if not isinstance(node, ast.Try):
                     continue
                 for handler in node.handlers:

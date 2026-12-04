@@ -10,7 +10,7 @@
 
 ### `agent/env-not-ignored` — 密钥文件对 Agent 可见或被提交
 
-**高危** · 待确认 · 隐私
+**高危** · 待确认 · 隐私 · confidence medium · CWE-526
 
 .env 存在，且未被版本控制或助手索引排除。
 
@@ -23,7 +23,7 @@
 
 ### `error/stack-to-client` — 异常原文返回给客户端
 
-**高危** · 已确认 · 隐私
+**高危** · 已确认 · 隐私 · confidence high · CWE-209
 
 堆栈信息会向任何触发异常者披露文件路径、SQL 语句与依赖版本。
 
@@ -36,7 +36,7 @@
 
 ### `leak/machine-path` — 文档或配置带出了本机路径或内网地址
 
-**中危** · 待确认 · 隐私
+**中危** · 待确认 · 隐私 · confidence medium · CWE-200
 
 用户名、家目录或内网地址会向仓库读者披露主机布局。
 
@@ -49,7 +49,7 @@
 
 ### `log/sensitive-field` — 敏感值被写进日志
 
-**中危** · 待确认 · 隐私
+**中危** · 待确认 · 隐私 · confidence medium · CWE-532
 
 日志会持久化并被采集，留存时间远长于产生它的请求。
 
@@ -62,7 +62,7 @@
 
 ### `response/model-leaks-secret` — 响应模型暴露了密钥字段
 
-**中危** · 待确认 · 隐私
+**中危** · 待确认 · 隐私 · confidence medium · CWE-200
 
 响应模型默认会序列化这些字段。
 
@@ -75,7 +75,7 @@
 
 ### `secret/assignment-entropy` — 按名称与熵判定的硬编码密钥
 
-**高危** · 已确认 · 隐私
+**高危** · 已确认 · 隐私 · confidence medium · CWE-798
 
 标识符表明其为密钥，字面量熵值足以排除占位符。
 
@@ -88,7 +88,7 @@
 
 ### `secret/default-credentials` — 默认账号密码被打进交付物
 
-**严重** · 已确认 · 隐私
+**严重** · 已确认 · 隐私 · confidence high · CWE-1392
 
 默认口令是自动化登录攻击最先尝试的组合。
 
@@ -101,7 +101,7 @@
 
 ### `secret/frontend-env` — 密钥被放进前端公开变量
 
-**严重** · 已确认 · 隐私
+**严重** · 已确认 · 隐私 · confidence high · CWE-798
 
 NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物。
 
@@ -114,7 +114,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `secret/in-frontend-bundle` — 浏览器代码里出现密钥字面量
 
-**严重** · 已确认 · 隐私
+**严重** · 已确认 · 隐私 · confidence high · CWE-798
 
 服务商密钥字面量出现在浏览器可下载的文件中。
 
@@ -127,7 +127,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `secret/in-git-history` — 密钥出现在 Git 历史里
 
-**严重** · 已确认 · 隐私
+**严重** · 已确认 · 隐私 · confidence high · CWE-798
 
 删除该行不会清除已有克隆、fork 与 CI 缓存中的副本。
 
@@ -140,7 +140,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `secret/private-key-block` — 私钥被写进源码
 
-**严重** · 已确认 · 隐私
+**严重** · 已确认 · 隐私 · confidence high · CWE-321
 
 可在被追踪的文件中读取到 PEM 私钥内容。
 
@@ -153,7 +153,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `secret/provider-key` — 硬编码的服务商密钥
 
-**严重** · 已确认 · 隐私
+**严重** · 已确认 · 隐私 · confidence high · CWE-798
 
 该值符合公开服务商的凭证格式，并以明文形式存放在源码树中。
 
@@ -166,7 +166,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `upload/path-from-filename` — 上传文件名参与路径拼接
 
-**高危** · 已确认 · 隐私
+**高危** · 已确认 · 隐私 · confidence high · CWE-22
 
 含路径分隔符或 .. 的文件名会解析到上传目录之外。
 
@@ -183,7 +183,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `agent/hidden-instructions` — Agent 指令文件里有不可见字符
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-506
 
 零宽与双向控制字符可承载在人工审查中不可见的指令。
 
@@ -196,7 +196,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `api/unbounded-query` — 接口返回没有上限的查询
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-770
 
 处理函数返回查询命中的全部行，结果集随表增长。
 
@@ -209,7 +209,7 @@ NEXT_PUBLIC_、VITE_、REACT_APP_ 变量在构建时被内联进客户端产物�
 
 ### `auth/insecure-token-source` — 安全令牌来自可预测的源
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-330
 
 Math.random 与 random.random 不是密码学安全随机，后续值可预测。
 
@@ -222,7 +222,7 @@ Math.random 与 random.random 不是密码学安全随机，后续值可预测�
 
 ### `auth/jwt-misuse` — JWT 校验可以被绕过
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-347
 
 alg:none 接受未签名令牌；密钥字面量对任何持有源码者可见。
 
@@ -235,7 +235,7 @@ alg:none 接受未签名令牌；密钥字面量对任何持有源码者可见�
 
 ### `auth/md5-sha1-password` — 口令用 MD5 或 SHA-1 做哈希
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-328
 
 两种摘要算法在通用 GPU 上可达每秒数十亿次尝试。
 
@@ -248,7 +248,7 @@ alg:none 接受未签名令牌；密钥字面量对任何持有源码者可见�
 
 ### `auth/weak-password-hash` — 口令哈希的工作因子过低
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-916
 
 cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
@@ -261,7 +261,7 @@ cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
 ### `authz/admin-route-unprotected` — 管理端路由只校验登录，不校验角色
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-862
 
 该路由要求认证但不要求角色，任何已登录账户均可访问管理路径。
 
@@ -274,7 +274,7 @@ cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
 ### `authz/mass-assignment` — 请求模型允许调用方设置特权字段
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-915
 
 请求体直接绑定到模型，包含表示权限的字段。
 
@@ -287,7 +287,7 @@ cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
 ### `authz/partial-role-check` — 归属校验只对一个角色生效
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-863
 
 归属校验位于单一角色分支内，其他角色不经过该检查。
 
@@ -300,7 +300,7 @@ cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
 ### `authz/query-without-owner` — 查询未校验对象归属
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-639
 
 调用方提供的标识符直接进入数据库，本函数内无 owner/tenant 约束。
 
@@ -313,7 +313,7 @@ cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
 ### `authz/route-without-auth` — 路由的依赖链里没有认证
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-306
 
 该路由没有通过 Depends、路由级依赖或中间件绑定身份。
 
@@ -326,7 +326,7 @@ cost 为 4 时，离线攻击可在数秒内穷举完毕。
 
 ### `code/command-injection` — 调用方的值进入了命令执行
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-78
 
 shell 会解释值中的元字符，; 或 $() 可启动第二条命令。
 
@@ -339,7 +339,7 @@ shell 会解释值中的元字符，; 或 $() 可启动第二条命令。
 
 ### `code/dynamic-eval` — eval/exec 把字符串当代码执行
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-95
 
 该值被作为源码执行。
 
@@ -352,7 +352,7 @@ shell 会解释值中的元字符，; 或 $() 可启动第二条命令。
 
 ### `code/fail-open` — 校验失败时放行
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-636
 
 except 分支返回 True，校验过程中的异常被当作通过。
 
@@ -365,7 +365,7 @@ except 分支返回 True，校验过程中的异常被当作通过。
 
 ### `code/nosql-injection` — 请求数据被直接当作查询条件
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-943
 
 查询条件由请求数据构成，可携带 $gt、$where 等操作符。
 
@@ -378,7 +378,7 @@ except 分支返回 True，校验过程中的异常被当作通过。
 
 ### `code/open-redirect` — 跳转目标来自请求
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-601
 
 跳转目标取自请求，本域名下的链接可被导向其他站点。
 
@@ -391,7 +391,7 @@ except 分支返回 True，校验过程中的异常被当作通过。
 
 ### `code/sql-string-built` — SQL 由调用方提供的值拼接而成
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-89
 
 该值以 SQL 文本形式而非绑定参数进入数据库。
 
@@ -404,7 +404,7 @@ except 分支返回 True，校验过程中的异常被当作通过。
 
 ### `code/ssrf` — 出站请求使用了调用方给的 URL
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-918
 
 URL 未经主机白名单即进入 HTTP 客户端，可指向内网服务。
 
@@ -417,7 +417,7 @@ URL 未经主机白名单即进入 HTTP 客户端，可指向内网服务。
 
 ### `code/ssti` — 请求值被当作模板
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-1336
 
 请求值被当作模板编译，模板语法因而被执行。
 
@@ -430,7 +430,7 @@ URL 未经主机白名单即进入 HTTP 客户端，可指向内网服务。
 
 ### `code/unsafe-deserialization` — 反序列化不可信数据
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-502
 
 pickle 与 yaml.load 在解析过程中调用构造器。
 
@@ -443,7 +443,7 @@ pickle 与 yaml.load 在解析过程中调用构造器。
 
 ### `code/weak-crypto` — 使用了已被攻破或误用的加密算法
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-327
 
 所用算法或模式已废弃或泄露结构；密钥以字面量存于源码。
 
@@ -456,7 +456,7 @@ pickle 与 yaml.load 在解析过程中调用构造器。
 
 ### `code/xss-output` — 请求数据未经转义进入 HTML
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-79
 
 该值以标记形式输出，其中的标签会作为脚本执行。
 
@@ -469,7 +469,7 @@ pickle 与 yaml.load 在解析过程中调用构造器。
 
 ### `config/allowed-hosts-wildcard` — Host 头校验接受任意主机
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-942
 
 主机名通配时接受任意 Host 头，包括攻击者控制的值。
 
@@ -482,7 +482,7 @@ pickle 与 yaml.load 在解析过程中调用构造器。
 
 ### `config/api-docs-public` — API 文档与 schema 对外敞开
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-200
 
 OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
@@ -495,7 +495,7 @@ OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
 ### `config/autoescape-off` — 模板自动转义被关闭
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-79
 
 自动转义被关闭，所有插值均按标记输出。
 
@@ -508,7 +508,7 @@ OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
 ### `config/cookie-flags` — 会话 cookie 缺 Secure 或 HttpOnly
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-614
 
 缺少 HttpOnly 时脚本可读取该 cookie；缺少 Secure 时会经明文 HTTP 传输。
 
@@ -521,7 +521,7 @@ OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
 ### `config/cors-wildcard-credentials` — CORS 允许任意来源并携带凭证
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-942
 
 通配来源与凭证同时开启时，任意站点可读取带身份的响应。
 
@@ -534,7 +534,7 @@ OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
 ### `config/csrf-exempt` — 视图关掉了 CSRF 保护
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-352
 
 持有会话 cookie 的浏览器可被任意站点驱使提交该请求。
 
@@ -547,7 +547,7 @@ OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
 ### `config/debug-enabled` — 调试模式开启
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-489
 
 调试模式会暴露交互式堆栈，部分框架还暴露控制台。
 
@@ -560,7 +560,7 @@ OpenAPI 文档与文档界面在无认证的情况下对外提供。
 
 ### `config/host-check-disabled` — Host 头保护被关闭
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-16
 
 Host 头校验被关闭，任意主机名均被接受。
 
@@ -573,7 +573,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `config/object-storage-public-acl` — 对象存储 ACL 允许公开写入
 
-**严重** · 已确认 · AI 的坑
+**严重** · 已确认 · AI 的坑 · confidence high · CWE-732
 
 存储桶 ACL 允许公开写入，任何持有 URL 者可修改或删除对象。
 
@@ -586,7 +586,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `config/rate-limit-key` — 限流键取的是代理地址
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-770
 
 以代理地址为键时，所有客户端共用同一配额。
 
@@ -599,7 +599,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `config/tls-verification-off` — TLS 证书校验被关闭
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-295
 
 证书校验被关闭，任何中间人都被信任。
 
@@ -612,7 +612,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/insecure-source` — 依赖走明文 HTTP 安装
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-494
 
 依赖通过明文 HTTP 获取，中间人可替换该归档。
 
@@ -625,7 +625,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/lockfile-integrity` — 锁文件条目没有完整性哈希
 
-**中危** · 已确认 · AI 的坑
+**中危** · 已确认 · AI 的坑 · confidence high · CWE-494
 
 缺少完整性哈希时，注册表或镜像可替换包内容而不被发现。
 
@@ -638,7 +638,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/new-package` — 依赖是最近才发布的
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-1104
 
 该包首次发布时间很近；抢注投毒会提前注册被臆造的包名。
 
@@ -651,7 +651,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/package-not-found` — 依赖在 PyPI 上不存在
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-1104
 
 该名称在注册表中不存在；安装它等同于执行抢注者的代码。
 
@@ -664,7 +664,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/typosquat` — 依赖名疑似拼错
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-1104
 
 名称与流行包编辑距离为 1，属仿冒包的典型特征。
 
@@ -677,7 +677,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/undeclared-import` — 导入的第三方模块没有声明
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-1104
 
 该模块被导入，但没有任何清单声明它；干净环境安装后导入失败。
 
@@ -690,7 +690,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `deps/version-not-found` — 锁定的版本不存在
 
-**中危** · 已确认 · AI 的坑
+**中危** · 已确认 · AI 的坑 · confidence high · CWE-1104
 
 包存在，但指定版本从未发布。
 
@@ -703,7 +703,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `input/untyped-body` — 请求体未经过结构校验
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-915
 
 字段直接从请求读取，绕过了模型对类型与范围的校验。
 
@@ -716,7 +716,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `license/mismatch` — 声明的许可证与许可证文件不一致
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-1053
 
 声明与 LICENSE 文件不一致，而下游据此判断是否可用。
 
@@ -729,7 +729,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `log/injection` — 请求值被原样写进日志
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-117
 
 值中的换行会在用于事件复盘的日志中伪造一条记录。
 
@@ -742,7 +742,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `net/ephemeral-host` — 接口指向临时隧道或免费动态域名
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-829
 
 该域名到期后会被他人回收，后续注册者将收到同一流量。
 
@@ -755,7 +755,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `net/request-without-timeout` — 出站请求没有设置超时
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-400
 
 未设置超时的请求会一直占用 worker，直至对端关闭连接。
 
@@ -768,7 +768,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `response/pii-fields` — 响应模型暴露强 PII
 
-**中危** · 待确认 · AI 的坑
+**中危** · 待确认 · AI 的坑 · confidence medium · CWE-359
 
 响应携带身份或支付标识符，其留存范围超出该请求。
 
@@ -781,7 +781,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `spring/cors-wildcard` — Spring 的 CORS 允许任意来源
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-942
 
 未限定来源的 @CrossOrigin 接受任意站点；配合凭证即泄露已认证会话。
 
@@ -794,7 +794,7 @@ Host 头校验被关闭，任意主机名均被接受。
 
 ### `spring/csrf-disabled` — Spring Security 的 CSRF 保护被关闭
 
-**高危** · 已确认 · AI 的坑
+**高危** · 已确认 · AI 的坑 · confidence high · CWE-352
 
 CSRF 保护被关闭，持有会话 cookie 的浏览器可被驱使提交状态变更请求。
 
@@ -807,7 +807,7 @@ CSRF 保护被关闭，持有会话 cookie 的浏览器可被驱使提交状态�
 
 ### `spring/permit-all` — Spring Security 规则放行所有请求
 
-**高危** · 待确认 · AI 的坑
+**高危** · 待确认 · AI 的坑 · confidence medium · CWE-862
 
 permitAll() 使该匹配器覆盖的所有路径不需要认证。
 

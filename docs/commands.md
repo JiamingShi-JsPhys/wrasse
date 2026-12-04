@@ -87,6 +87,7 @@ wrasse audit . --sarif existing.sarif
 | `--include-tests` | 连 `tests/` `examples/` 一起扫（默认跳过） |
 | `--context 5` | 每条 finding 显示前后 5 行（默认 2） |
 | `--lang zh` | 这一次用中文（长期设置写进 config） |
+| `--no-cache` | 忽略增量缓存，也不写入 |
 
 ### 联网与历史
 
@@ -101,6 +102,36 @@ wrasse audit . --history
 扫 git 历史里已删除但仍可提取的密钥。
 
 `--online` 是唯一会让数据离开本机的东西，运行时会明说查了哪些包。`--history` 需要目录是 git 仓库。
+
+### 增量缓存
+
+```bash
+wrasse audit .
+```
+
+第一次扫描把行级结果写进 `.wrasse/cache.json`；下一次只有内容变了的文件重跑 L1。结构性规则（跨文件授权、数据流、路由继承）每次都在完整索引上重跑，缓存不会让它们消失。缓存 key 同时包含文件内容、wrasse 版本、规则集与配置；任何一项不匹配就自动退回完整扫描。
+
+```bash
+wrasse cache stats
+```
+查看条目数、大小与失效原因。
+
+```bash
+wrasse cache clear
+```
+删除缓存，下一次恢复冷扫描。
+
+`--no-state` 同时禁用状态文件和缓存；`--no-cache` 只针对缓存。
+
+### 抑制：接受一条 finding，但必须写理由
+
+```bash
+wrasse suppress add WR-1a2b3c4d --reason "host 来自只读配置，已人工确认"
+wrasse suppress list
+wrasse suppress remove WR-1a2b3c4d
+```
+
+条目写进 `.wrasse/ignore.json`。没有 `reason` 的条目会被拒绝；手工编辑 JSON 时，空理由的条目也会被忽略而不是让整份文件失效。被抑制的 finding 从输出中移除，stderr 会报告数量，JSON 的 `summary.suppressed` 也有计数——不会静默消失。
 
 ### 设置：语言、阈值、模式
 

@@ -1,0 +1,14 @@
+# Copy to .pre-commit-config.yaml
+#
+# Quick mode is L1 only, which is what a pre-commit hook can afford. `--diff HEAD`
+# limits the report to lines this commit touches, and `--no-state` keeps the
+# hook from writing into a checkout it does not own.
+repos:
+  - repo: local
+    hooks:
+      - id: wrasse
+        name: wrasse (changed lines, quick)
+        entry: wrasse audit . --mode quick --diff HEAD --fail-on high --no-state
+        language: system
+        pass_filenames: false
+        always_run: true
